@@ -70,7 +70,7 @@ Telegram-аккаунта создать пользователя нельзя, 
 На сервере установлен Dockge, он читает стеки из `/opt/stacks`:
 
 ```bash
-rsync -a --exclude node_modules --exclude data ./ root@192.168.1.137:/opt/stacks/like-it/
+rsync -a --exclude node_modules --exclude /data --exclude .git --exclude .env --exclude docker-compose.override.yml --exclude target ./ root@192.168.1.137:/opt/stacks/like-it/
 ssh root@192.168.1.137 'cd /opt/stacks/like-it && docker compose up -d --build'
 ```
 
