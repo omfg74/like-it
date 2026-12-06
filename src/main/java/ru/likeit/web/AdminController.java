@@ -43,6 +43,16 @@ public class AdminController {
         return Map.of("users", users);
     }
 
+    @GetMapping("/api/admin/pending")
+    public Map<String, Object> pending() {
+        List<Map<String, Object>> users = store.queryForList("""
+                SELECT id, username, display_name, created_at
+                FROM users WHERE is_active = 0
+                ORDER BY created_at DESC, id DESC
+                """, List.of());
+        return Map.of("count", users.size(), "users", users);
+    }
+
     @PostMapping("/api/admin/users")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         String username = str(body.get("username")).trim().toLowerCase();

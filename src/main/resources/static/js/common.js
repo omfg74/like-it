@@ -90,6 +90,11 @@ function renderHeader(me, active) {
   if (!host) return;
   const link = (href, label, key) =>
     `<a href="${href}" class="${active === key ? 'active' : ''}">${label}</a>`;
+  // Колокольчик новых регистраций — только для админа
+  const bell = me && me.role === 'admin' ? `
+        <button type="button" class="bell" id="bell-btn" title="Ждут подтверждения">
+          🔔<span class="bell-badge" id="bell-badge" hidden></span>
+        </button>` : '';
   host.innerHTML = `
     <div class="header-inner">
       <a href="/app.html" class="logo">like<span>·</span>it</a>
@@ -100,10 +105,89 @@ function renderHeader(me, active) {
         ${me && me.role === 'admin' ? link('/admin.html', 'Админка', 'admin') : ''}
       </nav>
       <div class="header-right">
+        ${bell}
         <span class="header-user">${escapeHtml(me.display_name || me.username)}</span>
         <button class="btn small secondary" onclick="logout()">Выйти</button>
+        <div class="bell-panel" id="bell-panel" hidden>
+          <div class="bell-panel-title">Новые регистрации</div>
+          <div class="error-box" id="bell-error"></div>
+          <div id="bell-list"></div>
+        </div>
       </div>
     </div>`;
+  if (me && me.role === 'admin') initAdminBell();
+}
+
+/* --- Колокольчик новых регистраций (админ) --- */
+
+function initAdminBell() {
+  const btn = document.getElementById('bell-btn');
+  const panel = document.getElementById('bell-panel');
+  if (!btn || !panel) return;
+
+  const refreshCount = async () => {
+    try {
+      const data = await api('/api/admin/pending');
+      const badge = document.getElementById('bell-badge');
+      badge.textContent = data.count;
+      badge.hidden = data.count === 0;
+    } catch { /* шапка не критична */ }
+  };
+
+  const renderList = (users) => {
+    const list = document.getElementById('bell-list');
+    list.innerHTML = users.length ? users.map((u) => `
+      <div class="bell-item">
+        <div class="bell-item-info">
+          <b>${escapeHtml(u.display_name || u.username)}</b>
+          <span class="muted">${escapeHtml(u.username)} · ${fmtDate(u.created_at)}</span>
+        </div>
+        <div class="bell-item-actions">
+          <button class="btn small" data-approve="${u.id}">Подтвердить</button>
+          <button class="btn small danger" data-reject="${u.id}">Отклонить</button>
+        </div>
+      </div>`).join('') : '<div class="bell-empty">Новых регистраций нет 🎉</div>';
+    list.querySelectorAll('[data-approve]').forEach((b) =>
+      b.addEventListener('click', () => decideUser(Number(b.dataset.approve), true)));
+    list.querySelectorAll('[data-reject]').forEach((b) =>
+      b.addEventListener('click', () => decideUser(Number(b.dataset.reject), false)));
+  };
+
+  const loadList = async () => {
+    try {
+      const data = await api('/api/admin/pending');
+      renderList(data.users);
+    } catch (e) {
+      showFormError(document.getElementById('bell-error'), e.message);
+    }
+  };
+
+  const decideUser = async (id, approve) => {
+    try {
+      if (approve) {
+        await api(`/api/admin/users/${id}`, { method: 'PUT', body: { is_active: true } });
+      } else {
+        if (!confirm('Отклонить регистрацию? Аккаунт будет удалён вместе с данными.')) return;
+        await api(`/api/admin/users/${id}`, { method: 'DELETE' });
+      }
+      await refreshCount();
+      if (!panel.hidden) await loadList();
+    } catch (e) {
+      showFormError(document.getElementById('bell-error'), e.message);
+    }
+  };
+
+  btn.addEventListener('click', async () => {
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) await loadList();
+  });
+  // Клик мимо шапки закрывает список
+  document.addEventListener('click', (e) => {
+    if (!panel.hidden && !e.target.closest('.header-right')) panel.hidden = true;
+  });
+
+  refreshCount();
+  setInterval(refreshCount, 60000);
 }
 
 function showFormError(el, message) {
