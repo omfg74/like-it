@@ -223,6 +223,7 @@ label.field > span, .field-label {
   font-size: 14px; line-height: 1; cursor: pointer;
 }
 .upload-drop {
+  display: block;
   border: 2px dashed var(--line);
   border-radius: 12px;
   padding: 18px;
