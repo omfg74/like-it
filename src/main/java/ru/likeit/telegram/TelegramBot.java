@@ -23,7 +23,7 @@ import ru.likeit.data.Store;
  * Telegram-бот для обязательной привязки аккаунта при регистрации.
  * Long polling вместо webhook — работает за NAT без публичного адреса.
  * Аккаунт создаётся на сайте (неактивным), сайт показывает код подтверждения;
- * в боте: /start → логин → код с сайта — бот связывает telegram_id
+ * в боте: /start → логин и код с сайта в любом порядке — бот связывает telegram_id
  * с аккаунтом и активирует его. Без кода с сайта активация невозможна.
  */
 @Component
@@ -36,8 +36,14 @@ public class TelegramBot {
     private final Store store;
     private final ObjectMapper mapper;
 
-    /** Диалог привязки по chatId: "" — ждём логин, иначе — ждём код подтверждения для этого логина. */
-    private final Map<Long, String> pendingLogins = new ConcurrentHashMap<>();
+    /** Диалог привязки по chatId: логин и код подтверждения, вводятся в любом порядке. */
+    private record Pending(String login, String code) {}
+
+    private final Map<Long, Pending> dialogs = new ConcurrentHashMap<>();
+
+    /** Код подтверждения: 6 символов из алфавита без похожих знаков, дефис необязателен. */
+    private static final java.util.regex.Pattern CODE_PATTERN =
+            java.util.regex.Pattern.compile("^([A-Z2-9]{3})-?([A-Z2-9]{3})$");
 
     private final String botToken;
     private final HttpClient http = HttpClient.newBuilder()
@@ -126,88 +132,108 @@ public class TelegramBot {
         long telegramId = ((Number) from.get("id")).longValue();
 
         if (text.startsWith("/cancel")) {
-            pendingLogins.remove(chatId);
+            dialogs.remove(chatId);
             send(chatId, "Отменил. Когда будете готовы — отправьте /start заново.");
             return;
         }
         if (text.startsWith("/start")) {
-            pendingLogins.put(chatId, "");
+            dialogs.put(chatId, new Pending(null, null));
             send(chatId, "Привет! Это бот подтверждения регистрации like-it.\n"
-                    + "Отправьте логин, указанный при регистрации на сайте.");
+                    + "Отправьте логин и код подтверждения с сайта — двумя сообщениями, в любом порядке.");
             return;
         }
 
-        String pending = pendingLogins.get(chatId);
-        if (pending == null) {
+        Pending p = dialogs.get(chatId);
+        if (p == null) {
             send(chatId, "Отправьте /start, чтобы подтвердить регистрацию.");
             return;
         }
-        if (pending.isEmpty()) {
-            handleLogin(chatId, telegramId, text.toLowerCase());
+        String telegramUsername = String.valueOf(from.getOrDefault("username", ""));
+
+        java.util.regex.Matcher m = CODE_PATTERN.matcher(text.toUpperCase());
+        if (m.matches()) {
+            String code = m.group(1) + "-" + m.group(2);
+            if (p.login() == null) {
+                dialogs.put(chatId, new Pending(null, code));
+                send(chatId, "Код принял. Теперь отправьте логин, указанный при регистрации.");
+            } else {
+                dialogs.put(chatId, new Pending(p.login(), code));
+                activate(chatId, telegramId, p.login(), code, telegramUsername);
+            }
+            return;
+        }
+
+        // Не похоже на код — считаем логином
+        String username = text.toLowerCase();
+        if (p.code() == null) {
+            dialogs.put(chatId, new Pending(username, null));
+            if (!checkLogin(chatId, telegramId, username)) return; // ошибка уже отправлена, логин сохранён
+            send(chatId, "Логин принял. Теперь отправьте код подтверждения с сайта.");
         } else {
-            handleCode(chatId, telegramId, pending, text.toUpperCase(),
-                    String.valueOf(from.getOrDefault("username", "")));
+            dialogs.put(chatId, new Pending(username, p.code()));
+            activate(chatId, telegramId, username, p.code(), telegramUsername);
         }
     }
 
-    /** Шаг 1: находим неактивный аккаунт по логину и переходим к вводу кода подтверждения. */
-    private void handleLogin(long chatId, long telegramId, String username) {
+    /** Проверки логина, без которых активация невозможна. false — ошибка уже отправлена. */
+    private boolean checkLogin(long chatId, long telegramId, String username) {
         Map<String, Object> user = store.userByUsername(username);
         if (user == null) {
             send(chatId, "Аккаунт с логином «" + username + "» не найден. "
                     + "Зарегистрируйтесь на сайте и отправьте логин ещё раз.");
-            return; // остаёмся на шаге ввода логина
+            return false;
         }
         if (isActive(user)) {
-            pendingLogins.remove(chatId);
+            dialogs.remove(chatId);
             send(chatId, "Аккаунт «" + username + "» уже подтверждён — просто войдите на сайте.");
-            return;
+            return false;
         }
         Long taken = store.userIdByTelegram(telegramId);
         if (taken != null && taken != ((Number) user.get("id")).longValue()) {
-            pendingLogins.remove(chatId);
+            dialogs.remove(chatId);
             send(chatId, "Этот Telegram уже привязан к другому аккаунту.");
-            return;
+            return false;
         }
-        pendingLogins.put(chatId, username);
-        send(chatId, "Теперь отправьте код подтверждения, который сайт показал вам после регистрации.");
+        return true;
     }
 
-    /** Шаг 2: сверяем код с сайта, привязываем Telegram и активируем аккаунт. */
-    private void handleCode(long chatId, long telegramId, String username, String code, String telegramUsername) {
+    /** Обе части на месте: сверяем код с сайта, привязываем Telegram и активируем аккаунт. */
+    private void activate(long chatId, long telegramId, String username, String code, String telegramUsername) {
         Map<String, Object> user = store.userByUsername(username);
         if (user == null) {
-            pendingLogins.remove(chatId);
-            send(chatId, "Аккаунт «" + username + "» не найден. Зарегистрируйтесь на сайте и начните заново: /start");
+            dialogs.put(chatId, new Pending(null, code));
+            send(chatId, "Аккаунт с логином «" + username + "» не найден. Отправьте логин ещё раз.");
             return;
         }
         long userId = ((Number) user.get("id")).longValue();
         if (isActive(user)) {
-            pendingLogins.remove(chatId);
+            dialogs.remove(chatId);
             send(chatId, "Аккаунт «" + username + "» уже подтверждён — просто войдите на сайте.");
             return;
         }
         Long taken = store.userIdByTelegram(telegramId);
         if (taken != null && taken != userId) {
-            pendingLogins.remove(chatId);
+            dialogs.remove(chatId);
             send(chatId, "Этот Telegram уже привязан к другому аккаунту.");
             return;
         }
         String expected = (String) user.get("confirm_code");
         if (expected == null || !expected.equals(code)) {
-            send(chatId, "Код неверный. Проверьте и отправьте код подтверждения ещё раз "
-                    + "или /cancel, чтобы начать заново.");
-            return; // остаёмся на шаге ввода кода
+            dialogs.put(chatId, new Pending(username, null));
+            send(chatId, "Код неверный. Отправьте код подтверждения ещё раз — он показан на сайте "
+                    + "после регистрации (или через «Потеряли код подтверждения?»).");
+            return; // логин сохранён, ждём код
         }
         if (isCodeExpired((String) user.get("confirm_code_expires"))) {
+            dialogs.put(chatId, new Pending(username, null));
             send(chatId, "Срок действия кода истёк. Откройте страницу регистрации сайта → "
-                    + "«Потеряли код подтверждения?» — там выдадут новый.");
-            return; // остаёмся на шаге ввода кода
+                    + "«Потеряли код подтверждения?» — там выдадут новый, и отправьте его сюда.");
+            return; // логин сохранён, ждём новый код
         }
         store.update("UPDATE users SET telegram_id = ?, telegram_username = ?, is_active = 1, "
                 + "confirm_code = NULL, confirm_code_expires = NULL WHERE id = ?",
                 telegramId, telegramUsername, userId);
-        pendingLogins.remove(chatId);
+        dialogs.remove(chatId);
         log.info("Аккаунт {} активирован через бота, Telegram привязан", username);
         send(chatId, "✅ Готово! Аккаунт «" + username + "» подтверждён. Возвращайтесь на сайт и входите как обычно.");
     }
