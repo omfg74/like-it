@@ -1,6 +1,5 @@
 package ru.likeit.web;
 
-import java.security.SecureRandom;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -18,14 +17,9 @@ import org.springframework.web.bind.annotation.RestController;
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
 
-/** Админка: управление пользователями и инвайт-кодами регистрации. */
+/** Админка: управление пользователями. */
 @RestController
 public class AdminController {
-
-    /** Алфавит инвайт-кодов без похожих символов (0/O, 1/I/l). */
-    private static final String CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-
-    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Store store;
     private final Uploads uploads;
@@ -121,60 +115,6 @@ public class AdminController {
         }
         store.update("DELETE FROM users WHERE id = ?", id);
         return Map.of("ok", true);
-    }
-
-    // --- Инвайт-коды регистрации ---
-
-    @GetMapping("/api/admin/invites")
-    public Map<String, Object> invites() {
-        List<Map<String, Object>> invites = store.queryForList("""
-                SELECT i.code, i.created_at, i.used_at, u.username AS used_by_username
-                FROM invites i LEFT JOIN users u ON u.id = i.used_by
-                ORDER BY i.created_at DESC, i.code
-                """, List.of()).stream()
-                .map(AdminController::inviteDto)
-                .toList();
-        return Map.of("invites", invites);
-    }
-
-    @PostMapping("/api/admin/invites")
-    public Map<String, Object> createInvite(HttpServletRequest request) {
-        Map<String, Object> me = AuthInterceptor.currentUser(request);
-        long createdBy = ((Number) me.get("id")).longValue();
-        String code;
-        do {
-            code = randomCode();
-        } while (store.inviteByCode(code) != null);
-        store.update("INSERT INTO invites (code, created_by) VALUES (?, ?)", code, createdBy);
-        return Map.of("code", code);
-    }
-
-    @DeleteMapping("/api/admin/invites/{code}")
-    public Map<String, Object> revokeInvite(@PathVariable String code) {
-        Map<String, Object> invite = store.inviteByCode(code);
-        if (invite == null) throw new ApiException(404, "Инвайт не найден");
-        if (invite.get("used_by") != null) throw new ApiException(400, "Использованный инвайт нельзя удалить");
-        store.update("DELETE FROM invites WHERE code = ?", code);
-        return Map.of("ok", true);
-    }
-
-    private static String randomCode() {
-        StringBuilder sb = new StringBuilder(9);
-        for (int i = 0; i < 8; i++) {
-            if (i == 4) sb.append('-');
-            sb.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
-        }
-        return sb.toString();
-    }
-
-    private static Map<String, Object> inviteDto(Map<String, Object> i) {
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("code", i.get("code"));
-        out.put("created_at", i.get("created_at"));
-        out.put("used_at", i.get("used_at"));
-        out.put("used_by_username", i.get("used_by_username"));
-        out.put("used", i.get("used_by_username") != null);
-        return out;
     }
 
     private static Map<String, Object> adminUserDto(Map<String, Object> u) {

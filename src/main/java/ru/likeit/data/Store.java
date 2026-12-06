@@ -47,6 +47,14 @@ public class Store {
             jdbc.execute("ALTER TABLE users ADD COLUMN telegram_username TEXT NOT NULL DEFAULT ''");
             log.info("Добавлена колонка users.telegram_username");
         }
+        if (!columns.contains("confirm_code")) {
+            jdbc.execute("ALTER TABLE users ADD COLUMN confirm_code TEXT");
+            log.info("Добавлена колонка users.confirm_code");
+        }
+        if (!columns.contains("confirm_code_expires")) {
+            jdbc.execute("ALTER TABLE users ADD COLUMN confirm_code_expires TEXT");
+            log.info("Добавлена колонка users.confirm_code_expires");
+        }
     }
 
     public void seedAdminIfEmpty(PasswordHasher hasher) {
@@ -101,17 +109,7 @@ public class Store {
                 username));
     }
 
-    // --- Регистрация: инвайты и привязка Telegram ---
-
-    public Map<String, Object> inviteByCode(String code) {
-        return first(jdbc.queryForList("SELECT * FROM invites WHERE code = ?", code));
-    }
-
-    /** Атомарно занимает свободный инвайт; false — код не существует или уже использован. */
-    public boolean claimInvite(String code, long userId) {
-        return update("UPDATE invites SET used_by = ?, used_at = datetime('now') WHERE code = ? AND used_by IS NULL",
-                userId, code) == 1;
-    }
+    // --- Регистрация: подтверждение через Telegram-бота ---
 
     /** id пользователя, к которому уже привязан этот Telegram, или null. */
     public Long userIdByTelegram(long telegramId) {

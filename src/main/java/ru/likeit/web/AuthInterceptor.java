@@ -29,7 +29,7 @@ public class AuthInterceptor implements HandlerInterceptor {
     public static final String USER_ATTR = "currentUser";
 
     private static final Set<String> PUBLIC_PATHS = Set.of(
-            "/api/auth/login", "/api/auth/register", "/api/auth/bind-status", "/api/health");
+            "/api/auth/login", "/api/auth/register", "/api/auth/bind-code", "/api/auth/bind-status", "/api/health");
 
     private final JwtService jwtService;
     private final Store store;

@@ -1,5 +1,6 @@
 package ru.likeit.web;
 
+import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.Map;
 
@@ -20,6 +21,14 @@ import ru.likeit.telegram.TelegramBot;
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+
+    /** Код подтверждения живёт сутки, потом перевыпускается на сайте. */
+    private static final Duration CONFIRM_CODE_TTL = Duration.ofDays(1);
+
+    /** Алфавит кода подтверждения без похожих символов (0/O, 1/I/L). */
+    private static final String CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+
+    private static final SecureRandom RANDOM = new SecureRandom();
 
     private final Store store;
     private final JwtService jwtService;
@@ -45,8 +54,8 @@ public class AuthController {
             throw new ApiException(401, "Неверный логин или пароль");
         }
         if (((Number) user.get("is_active")).intValue() == 0) {
-            // Аккаунт создан по инвайту, но Telegram ещё не привязан
-            throw new ApiException(403, "Аккаунт ещё не подтверждён — откройте бота, отправьте /start и введите логин и инвайт-код");
+            // Аккаунт создан на сайте, но ещё не подтверждён через бота
+            throw new ApiException(403, "Аккаунт ещё не подтверждён — откройте бота, отправьте /start и введите логин и код подтверждения с сайта");
         }
         String token = jwtService.sign(((Number) user.get("id")).longValue(), (String) user.get("username"));
         ResponseCookie cookie = ResponseCookie.from("token", token)
@@ -60,8 +69,8 @@ public class AuthController {
     }
 
     /**
-     * Регистрация на сайте: аккаунт создаётся неактивным. Инвайт-код и привязка
-     * Telegram проверяются потом в боте (см. TelegramBot), там же аккаунт активируется.
+     * Регистрация на сайте: аккаунт создаётся неактивным, сайт выдаёт код подтверждения.
+     * Пользователь вводит в боте логин и этот код — там аккаунт активируется (см. TelegramBot).
      */
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody Map<String, Object> body) {
@@ -81,10 +90,33 @@ public class AuthController {
             throw new ApiException(400, "Такой логин уже занят");
         }
 
-        store.insert(
+        long userId = store.insert(
                 "INSERT INTO users (username, display_name, password_hash, role, is_active) VALUES (?, ?, ?, 'user', 0)",
                 username, displayName.isEmpty() ? username : displayName, hasher.hash(password));
-        return Map.of("bot_username", telegramBot.botUsername());
+        String code = newConfirmCode(userId);
+        return Map.of(
+                "confirm_code", code,
+                "bot_username", telegramBot.botUsername());
+    }
+
+    /**
+     * Перевыпуск кода подтверждения для созданного, но не подтверждённого аккаунта
+     * (блок «Потеряли код?» на странице регистрации, требует пароль).
+     */
+    @PostMapping("/bind-code")
+    public Map<String, Object> bindCode(@RequestBody Map<String, Object> body) {
+        String username = str(body.get("username")).trim().toLowerCase();
+        String password = str(body.get("password"));
+        Map<String, Object> user = store.userByUsername(username);
+        if (user == null || !hasher.verify(password, (String) user.get("password_hash"))) {
+            throw new ApiException(401, "Неверный логин или пароль");
+        }
+        if (((Number) user.get("is_active")).intValue() == 1) {
+            throw new ApiException(400, "Аккаунт уже подтверждён — просто войдите");
+        }
+        return Map.of(
+                "confirm_code", newConfirmCode(((Number) user.get("id")).longValue()),
+                "bot_username", telegramBot.botUsername());
     }
 
     /** Статус подтверждения аккаунта для страницы регистрации (требует логин и пароль). */
@@ -115,6 +147,21 @@ public class AuthController {
     public Map<String, Object> me(HttpServletRequest request) {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         return Map.of("user", store.userDto(user));
+    }
+
+    /** Генерирует код подтверждения и сохраняет его за пользователем на сутки. */
+    private String newConfirmCode(long userId) {
+        StringBuilder sb = new StringBuilder(7);
+        for (int i = 0; i < 6; i++) {
+            if (i == 3) sb.append('-');
+            sb.append(CODE_ALPHABET.charAt(RANDOM.nextInt(CODE_ALPHABET.length())));
+        }
+        // Прошлогодние коды подчищаем
+        store.update("UPDATE users SET confirm_code = NULL, confirm_code_expires = NULL " +
+                "WHERE confirm_code IS NOT NULL AND confirm_code_expires < datetime('now')");
+        store.update("UPDATE users SET confirm_code = ?, confirm_code_expires = datetime('now', '+1 day') WHERE id = ?",
+                sb.toString(), userId);
+        return sb.toString();
     }
 
     private static String str(Object o) {

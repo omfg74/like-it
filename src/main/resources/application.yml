@@ -21,7 +21,7 @@ app:
   jwt-secret: ${JWT_SECRET:dev-secret-change-me}
   uploads-dir: ${DATA_DIR:./data}/uploads
   telegram:
-    # Токен бота из @BotFather. Пусто — регистрация по инвайтам недоступна
+    # Токен бота из @BotFather. Пусто — регистрация и подтверждение аккаунтов недоступны
     bot-token: ${TELEGRAM_BOT_TOKEN:}
 
 logging:

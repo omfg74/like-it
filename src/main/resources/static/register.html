@@ -35,11 +35,25 @@
 
       <div id="step-bind" style="display:none">
         <div class="ok-box" id="bind-ok"></div>
-        <p class="bind-hint">Осталось подтвердить аккаунт: откройте бота и отправьте <b>/start</b> — он спросит
-          <b>логин</b> и <b>инвайт-код</b> (его выдаёт администратор), свяжет ваш Telegram с аккаунтом и активирует его.</p>
+        <div class="field" style="max-width:220px;margin:12px auto">
+          <span style="font-size:13px;color:var(--muted)">Код подтверждения (действителен сутки)</span>
+          <input type="text" id="confirm-code" readonly class="confirm-code" onclick="this.select()" style="text-align:center;font-size:20px;font-weight:600;letter-spacing:2px">
+        </div>
+        <p class="bind-hint">Откройте бота, отправьте <b>/start</b>, введите <b>логин</b>, затем этот <b>код</b> —
+          бот свяжет ваш Telegram с аккаунтом и активирует его.</p>
         <a class="btn tg" id="bind-link" href="#" target="_blank" rel="noopener" style="width:100%">Открыть бота</a>
         <p class="bind-hint" id="bind-done" style="display:none">✅ Бот подтвердил аккаунт — теперь
           <a href="/login.html">войдите</a> с логином и паролем.</p>
+
+        <details class="rebind">
+          <summary>Потеряли код подтверждения?</summary>
+          <div class="error-box" id="rebind-error"></div>
+          <form id="rebind-form">
+            <label class="field"><span>Логин</span><input type="text" id="r-username" autocomplete="username"></label>
+            <label class="field"><span>Пароль</span><input type="password" id="r-password" autocomplete="current-password"></label>
+            <button class="btn secondary small" type="submit" style="width:100%">Выдать новый код</button>
+          </form>
+        </details>
       </div>
     </div>
   </div>
@@ -48,13 +62,7 @@
     const error = document.getElementById('error');
     let pollTimer = null;
 
-    function showBind(data) {
-      document.getElementById('step-form').style.display = 'none';
-      document.getElementById('step-bind').style.display = 'block';
-      document.getElementById('bind-ok').textContent = 'Аккаунт «' + document.getElementById('username').value.trim() + '» создан';
-      const link = document.getElementById('bind-link');
-      link.href = 'https://t.me/' + data.bot_username;
-      // Когда бот активирует аккаунт — покажем подсказку и спрячем кнопку
+    function startPolling() {
       clearInterval(pollTimer);
       pollTimer = setInterval(async () => {
         const res = await fetch('/api/auth/bind-status', {
@@ -68,9 +76,19 @@
         const data = await res.json().catch(() => ({}));
         if (res.ok && !data.confirmed) return; // ещё не подтвердил — ждём
         clearInterval(pollTimer);
-        link.style.display = 'none';
+        document.getElementById('bind-link').style.display = 'none';
         document.getElementById('bind-done').style.display = 'block';
       }, 3000);
+    }
+
+    function showBind(data, okText) {
+      document.getElementById('step-form').style.display = 'none';
+      document.getElementById('step-bind').style.display = 'block';
+      document.getElementById('bind-ok').textContent = okText;
+      document.getElementById('confirm-code').value = data.confirm_code;
+      document.getElementById('bind-link').href = 'https://t.me/' + data.bot_username;
+      // Когда бот активирует аккаунт — покажем подсказку и спрячем кнопку
+      startPolling();
     }
 
     document.getElementById('form').addEventListener('submit', async (e) => {
@@ -90,10 +108,34 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Не удалось зарегистрироваться');
-        showBind(data);
+        showBind(data, 'Аккаунт «' + document.getElementById('username').value.trim() + '» создан');
       } catch (err) {
         showFormError(error, err.message);
         btn.disabled = false;
+      }
+    });
+
+    document.getElementById('rebind-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const rebindError = document.getElementById('rebind-error');
+      clearFormError(rebindError);
+      try {
+        const res = await fetch('/api/auth/bind-code', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('r-username').value.trim(),
+            password: document.getElementById('r-password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Не удалось выдать новый код');
+        // Заполняем скрытые поля, чтобы опрос bind-status продолжал работать
+        document.getElementById('username').value = document.getElementById('r-username').value.trim();
+        document.getElementById('password').value = document.getElementById('r-password').value;
+        showBind(data, 'Новый код для аккаунта «' + document.getElementById('r-username').value.trim() + '»');
+      } catch (err) {
+        showFormError(rebindError, err.message);
       }
     });
   </script>
