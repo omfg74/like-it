@@ -217,7 +217,7 @@ function renderForm(item) {
         <div class="field-label block-head"><span>Ссылка</span>
           <button type="button" class="block-remove" data-hide="link" title="Убрать блок">убрать ✕</button>
         </div>
-        <label class="field" style="margin-bottom:14px">
+        <label class="field" style="margin-bottom:0">
           <input type="url" id="f-link" placeholder="https://…">
         </label>
       </div>
@@ -228,7 +228,7 @@ function renderForm(item) {
         <label class="field"><span>Место</span>
           <input type="text" id="f-place" placeholder="Название или адрес">
         </label>
-        <div class="field-row" style="margin-bottom:14px">
+        <div class="field-row" style="margin-bottom:0">
           <label class="field" style="margin:0"><span>Широта</span><input type="number" step="any" id="f-lat" placeholder="55.75"></label>
           <label class="field" style="margin:0"><span>Долгота</span><input type="number" step="any" id="f-lng" placeholder="37.62"></label>
           <button type="button" class="btn secondary" id="geo-btn" style="align-self:flex-end">📍 Моё местоположение</button>

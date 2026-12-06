@@ -212,7 +212,8 @@ label.field > span, .field-label {
 .switch input { accent-color: var(--accent); width: 17px; height: 17px; }
 
 /* ---------- Фото в карточке ---------- */
-.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0 14px; }
+.photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0 10px; }
+.photo-grid:empty { display: none; }
 .photo-cell { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #f3ede1; }
 .photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-del {
@@ -229,9 +230,12 @@ label.field > span, .field-label {
   color: var(--muted);
   font-size: 14px;
   cursor: pointer;
-  margin-bottom: 8px;
+  margin-bottom: 0;
 }
 .upload-drop:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Необязательные блоки формы: единый отступ между блоками */
+#block-photo, #block-link, #block-geo { margin-bottom: 18px; }
 
 /* ---------- Кнопка «＋» и меню добавления блоков ---------- */
 .add-row {
