@@ -266,6 +266,7 @@ function renderView(item) {
       ${item.photos.length ? `<div class="view-photos">${item.photos.map((p) => `<img src="${escapeHtml(p.url)}" alt="" loading="lazy">`).join('')}</div>` : ''}
       ${item.comment ? `<p style="white-space:pre-wrap">${escapeHtml(item.comment)}</p>` : ''}
       <div class="view-meta">${rows.join('')}</div>
+      ${wantBtnHtml(item) ? `<div class="want-bar">${wantBtnHtml(item)}</div>` : ''}
     </div>`;
 }
 

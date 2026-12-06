@@ -21,7 +21,7 @@ import org.springframework.web.multipart.MultipartFile;
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
 
-/** Карточки «что понравилось» и их фотографии. */
+/** Карточки «что понравилось», их фотографии и want-it. */
 @RestController
 public class ItemController {
 
@@ -65,7 +65,7 @@ public class ItemController {
         }
         sql.append(" ORDER BY datetime(i.created_at) DESC, i.id DESC LIMIT 500");
         List<Map<String, Object>> items = store.queryForList(sql.toString(), params).stream()
-                .map(i -> store.itemDto(i, false))
+                .map(i -> store.itemDto(i, false, userId))
                 .toList();
         return Map.of("items", items);
     }
@@ -80,7 +80,7 @@ public class ItemController {
                         + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                 userId, v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic());
         attachTags(id, v.tags());
-        return Map.of("item", store.itemDto(store.itemById(id), false));
+        return Map.of("item", store.itemDto(store.itemById(id), false, userId));
     }
 
     @GetMapping("/api/items/{id}")
@@ -93,8 +93,9 @@ public class ItemController {
         if (((Number) item.get("is_public")).intValue() == 0 && !isOwner && !isAdmin) {
             throw new ApiException(403, "Карточка приватная");
         }
+        Long viewerId = user == null ? null : ((Number) user.get("id")).longValue();
         return Map.of(
-                "item", store.itemDto(item, !isOwner),
+                "item", store.itemDto(item, !isOwner, viewerId),
                 "is_owner", isOwner);
     }
 
@@ -119,7 +120,7 @@ public class ItemController {
                 """,
                 v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic(), id);
         attachTags(id, v.tags());
-        return Map.of("item", store.itemDto(store.itemById(id), false));
+        return Map.of("item", store.itemDto(store.itemById(id), false, userId));
     }
 
     @DeleteMapping("/api/items/{id}")
@@ -135,6 +136,29 @@ public class ItemController {
         store.update("DELETE FROM items WHERE id = ?", id);
         uploads.deleteFiles(filenames);
         return Map.of("ok", true);
+    }
+
+    // --- Want-it ---
+    /** Переключает want-it текущего пользователя на публичную карточку другого пользователя. */
+    @PostMapping("/api/items/{id}/want")
+    public Map<String, Object> toggleWant(HttpServletRequest request, @PathVariable long id) {
+        Map<String, Object> item = store.itemById(id);
+        if (item == null) throw new ApiException(404, "Карточка не найдена");
+        Map<String, Object> user = AuthInterceptor.currentUser(request);
+        long userId = ((Number) user.get("id")).longValue();
+        if (((Number) item.get("user_id")).longValue() == userId) {
+            throw new ApiException(400, "Нельзя добавлять в want-it свою карточку");
+        }
+        if (((Number) item.get("is_public")).intValue() == 0) {
+            throw new ApiException(403, "Карточка приватная");
+        }
+        boolean wanted = store.isWanted(userId, id);
+        if (wanted) {
+            store.update("DELETE FROM wants WHERE user_id = ? AND item_id = ?", userId, id);
+        } else {
+            store.update("INSERT OR IGNORE INTO wants (user_id, item_id) VALUES (?, ?)", userId, id);
+        }
+        return Map.of("wanted", !wanted, "count", store.wantsCount(id));
     }
 
     // --- Фотографии ---
@@ -187,7 +211,8 @@ public class ItemController {
         List<String> tags = parseTags(body.get("tags"));
         if (tags.isEmpty()) {
             // Совместимость: старое поле category превращаем в тег
-            tags = parseTags(List.of(body.get("category")));
+            Object category = body.get("category");
+            tags = parseTags(category == null ? List.of() : List.of(category));
         }
         return new Payload(
                 title,

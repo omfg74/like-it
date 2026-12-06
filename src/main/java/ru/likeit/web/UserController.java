@@ -15,7 +15,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ru.likeit.data.Store;
 
-/** Пользователи, подписки и лента публичных карточек. */
+/** Пользователи, подписки, лента публичных карточек и раздел want-it. */
 @RestController
 public class UserController {
 
@@ -48,12 +48,13 @@ public class UserController {
         Map<String, Object> u = store.firstPublicUserByUsername(username);
         if (u == null) throw new ApiException(404, "Пользователь не найден");
         long userId = ((Number) u.get("id")).longValue();
+        Map<String, Object> me = AuthInterceptor.currentUser(request);
 
         List<Map<String, Object>> items = store.queryForList("""
                 SELECT * FROM items WHERE user_id = ? AND is_public = 1
                 ORDER BY datetime(created_at) DESC, id DESC LIMIT 500
                 """, List.of(userId)).stream()
-                .map(i -> store.itemDto(i, false))
+                .map(i -> store.itemDto(i, false, me == null ? null : ((Number) me.get("id")).longValue()))
                 .toList();
 
         Map<String, Object> out = new LinkedHashMap<>();
@@ -63,7 +64,6 @@ public class UserController {
         out.put("created_at", u.get("created_at"));
         out.put("followers", store.countFollowers(userId));
         out.put("following", store.countFollowing(userId));
-        Map<String, Object> me = AuthInterceptor.currentUser(request);
         out.put("is_following", me != null && store.isFollowing(((Number) me.get("id")).longValue(), userId));
 
         return Map.of("user", out, "items", items);
@@ -108,7 +108,24 @@ public class UserController {
                 ORDER BY datetime(i.created_at) DESC, i.id DESC
                 LIMIT 200
                 """, List.of(myId)).stream()
-                .map(i -> store.itemDto(i, true))
+                .map(i -> store.itemDto(i, true, myId))
+                .toList();
+        return Map.of("items", items);
+    }
+
+    /** Раздел want-it: публичные карточки других пользователей, отмеченные мной. */
+    @GetMapping("/api/wants")
+    public Map<String, Object> wants(HttpServletRequest request) {
+        Map<String, Object> me = AuthInterceptor.currentUser(request);
+        long myId = ((Number) me.get("id")).longValue();
+        List<Map<String, Object>> items = store.queryForList("""
+                SELECT i.* FROM items i
+                JOIN wants w ON w.item_id = i.id AND w.user_id = ?
+                WHERE i.is_public = 1
+                ORDER BY datetime(w.created_at) DESC, i.id DESC
+                LIMIT 500
+                """, List.of(myId)).stream()
+                .map(i -> store.itemDto(i, true, myId))
                 .toList();
         return Map.of("items", items);
     }

@@ -66,8 +66,10 @@ async function getMe() {
     const res = await fetch('/api/auth/me');
     if (!res.ok) return null;
     const data = await res.json();
+    window.ME = data.user;
     return data.user;
   } catch {
+    window.ME = null;
     return null;
   }
 }
@@ -93,6 +95,7 @@ function renderHeader(me, active) {
       <a href="/app.html" class="logo">like<span>·</span>it</a>
       <nav class="nav">
         ${link('/app.html', 'Мне нравится', 'app')}
+        ${link('/want.html', 'Want-it', 'want')}
         ${link('/feed.html', 'Друзьям нравится', 'feed')}
         ${me && me.role === 'admin' ? link('/admin.html', 'Админка', 'admin') : ''}
       </nav>
@@ -115,7 +118,21 @@ function clearFormError(el) {
   el.classList.remove('show');
 }
 
-/** Плитка карточки для сеток (книжка, профиль, лента) */
+/** Кнопка/счётчик want-it под карточкой: интерактивная для чужих карточек, счётчик — для своих и анонима */
+function wantBtnHtml(item) {
+  const count = item.wants || 0;
+  const mine = window.ME && item.user_id === window.ME.id;
+  if (!window.ME || mine) {
+    return count ? `<span class="want-btn static" title="Добавили в want-it">❤️ <span class="want-count">${count}</span></span>` : '';
+  }
+  return `<button type="button" class="want-btn ${item.wanted_by_me ? 'active' : ''}" data-want-id="${item.id}"
+            title="Хочу это — сохранится в раздел Want-it">
+            ${item.wanted_by_me ? '❤️' : '🤍'} <span class="want-label">want-it</span>
+            <span class="want-count">${count}</span>
+          </button>`;
+}
+
+/** Плитка карточки для сеток (книжка, want-it, профиль, лента) */
 function tileHtml(item, { showAuthor = false } = {}) {
   const photo = item.photos && item.photos.length
     ? `<img src="${escapeHtml(item.photos[0].url)}" alt="" loading="lazy">`
@@ -124,8 +141,9 @@ function tileHtml(item, { showAuthor = false } = {}) {
   if (item.link) icons.push(`<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" title="Ссылка" onclick="event.stopPropagation()">🔗</a>`);
   if (item.lat != null && item.lng != null) icons.push(`<a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener" title="На карте" onclick="event.stopPropagation()">📍</a>`);
   const tags = (item.tags || []).slice(0, 3).map(tagPill).join('');
+  const want = wantBtnHtml(item);
   return `
-    <a class="tile" href="/item.html?id=${item.id}">
+    <div class="tile" data-href="/item.html?id=${item.id}">
       <div class="tile-photo">${photo}
         ${tags ? `<span class="tile-badge">${tags}</span>` : ''}
       </div>
@@ -138,8 +156,48 @@ function tileHtml(item, { showAuthor = false } = {}) {
           <span class="tile-icons">${icons.join('')}</span>
         </div>
         ${showAuthor && item.author ? `<div class="tile-author">by <b>${escapeHtml(item.author.display_name || item.author.username)}</b></div>` : ''}
+        ${want ? `<div class="tile-want">${want}</div>` : ''}
       </div>
-    </a>`;
+    </div>`;
+}
+
+/* Делегированные клики: навигация по плитке и переключение want-it */
+document.addEventListener('click', (e) => {
+  const wantBtn = e.target.closest('.want-btn[data-want-id]');
+  if (wantBtn) {
+    e.preventDefault();
+    toggleWant(wantBtn);
+    return;
+  }
+  if (e.target.closest('.tile a')) return; // внутренние ссылки работают сами
+  const tile = e.target.closest('.tile[data-href]');
+  if (tile) window.location.href = tile.dataset.href;
+});
+
+async function toggleWant(btn) {
+  if (!window.ME) {
+    window.location.href = '/login.html';
+    return;
+  }
+  const id = btn.dataset.wantId;
+  try {
+    const data = await api(`/api/items/${id}/want`, { method: 'POST' });
+    document.querySelectorAll(`.want-btn[data-want-id="${id}"]`).forEach((b) => {
+      b.classList.toggle('active', data.wanted);
+      b.innerHTML = `${data.wanted ? '❤️' : '🤍'} <span class="want-label">want-it</span>
+        <span class="want-count">${data.count}</span>`;
+    });
+    // На странице Want-it снятый лайк убирает карточку из списка
+    if (window.WANT_PAGE && !data.wanted) {
+      const tile = btn.closest('.tile');
+      if (tile) tile.remove();
+      const grid = document.getElementById('grid');
+      const empty = document.getElementById('empty');
+      if (grid && empty && !grid.children.length) empty.style.display = 'block';
+    }
+  } catch (e) {
+    alert(e.message);
+  }
 }
 
 function qs(name) {

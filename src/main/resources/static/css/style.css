@@ -362,6 +362,31 @@ dialog h2 { margin: 0 0 14px; font-size: 18px; }
 .login-sub { text-align: center; color: var(--muted); margin: 0 0 22px; font-size: 14px; }
 .back-link { display: inline-block; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
 
+/* ---------- Want-it ---------- */
+.tile[data-href] { cursor: pointer; }
+.tile-want { margin-top: auto; padding-top: 2px; }
+.tile-author:has(+ .tile-want) { margin-top: 0; }
+.want-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 12px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.want-btn:hover { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.want-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
+.want-btn.static { border: none; background: none; padding: 2px 0; cursor: default; }
+.want-btn.static:hover { color: var(--muted); }
+.want-bar { margin-top: 14px; }
+
 /* ---------- Мобильная версия ---------- */
 @media (max-width: 760px) {
   .feed-layout { grid-template-columns: 1fr; }
