@@ -1,0 +1,26 @@
+server:
+  port: 3000
+
+spring:
+  datasource:
+    url: jdbc:sqlite:${DATA_DIR:./data}/like-it.db
+    driver-class-name: org.sqlite.JDBC
+    hikari:
+      maximum-pool-size: 1
+      connection-init-sql: "PRAGMA foreign_keys = ON"
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+  servlet:
+    multipart:
+      max-file-size: 10MB
+      max-request-size: 60MB
+
+app:
+  jwt-secret: ${JWT_SECRET:dev-secret-change-me}
+  uploads-dir: ${DATA_DIR:./data}/uploads
+
+logging:
+  level:
+    root: INFO

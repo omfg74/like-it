@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Лента — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header" id="header"></header>
+  <main class="container">
+    <div class="page-title"><h1>Лента</h1></div>
+    <div class="feed-layout">
+      <div>
+        <div class="grid" id="grid"></div>
+        <div class="empty" id="empty" style="display:none">
+          <span class="big">🫶</span>
+          Тут появятся публичные карточки людей, на которых вы подпишетесь.
+        </div>
+      </div>
+      <aside class="people-panel">
+        <h3>Люди</h3>
+        <input type="search" id="people-search" placeholder="Найти по логину или имени" style="margin-bottom:8px">
+        <div id="people"></div>
+      </aside>
+    </div>
+  </main>
+  <script src="/js/common.js"></script>
+  <script src="/js/feed.js"></script>
+</body>
+</html>

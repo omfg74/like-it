@@ -1,0 +1,11 @@
+services:
+  like-it:
+    build: .
+    container_name: like-it
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      - JWT_SECRET=${JWT_SECRET:?JWT_SECRET обязателен, см. .env}
+    volumes:
+      - ./data:/app/data

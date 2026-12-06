@@ -1,0 +1,87 @@
+package ru.likeit.web;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+import java.util.Set;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.servlet.HandlerInterceptor;
+
+import ru.likeit.data.Store;
+
+/**
+ * Разбирает JWT из cookie и кладёт текущего пользователя в атрибут запроса.
+ * Публичные GET-эндпоинты (публичные карточки и профили) допускают анонимов,
+ * остальные /api/** требуют входа, /api/admin/** — роли admin.
+ */
+@Component
+public class AuthInterceptor implements HandlerInterceptor {
+
+    public static final String USER_ATTR = "currentUser";
+
+    private static final Set<String> PUBLIC_PATHS = Set.of("/api/auth/login", "/api/health");
+
+    private final JwtService jwtService;
+    private final Store store;
+    private final ObjectMapper mapper;
+
+    public AuthInterceptor(JwtService jwtService, Store store, ObjectMapper mapper) {
+        this.jwtService = jwtService;
+        this.store = store;
+        this.mapper = mapper;
+    }
+
+    @Override
+    public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
+            throws IOException {
+        Map<String, Object> user = null;
+        Cookie[] cookies = request.getCookies();
+        if (cookies != null) {
+            for (Cookie cookie : cookies) {
+                if (!"token".equals(cookie.getName())) continue;
+                Long userId = jwtService.parseUserId(cookie.getValue());
+                if (userId == null) continue;
+                Map<String, Object> candidate = store.userById(userId);
+                if (candidate != null && ((Number) candidate.get("is_active")).intValue() == 1) {
+                    user = candidate;
+                }
+            }
+        }
+        request.setAttribute(USER_ATTR, user);
+
+        String path = request.getRequestURI();
+        if (PUBLIC_PATHS.contains(path)) return true;
+        // Публичные карточки и профили открываются по ссылке даже без входа
+        if ("GET".equalsIgnoreCase(request.getMethod())
+                && (path.matches("/api/items/\\d+") || path.matches("/api/users/[^/]+"))) {
+            return true;
+        }
+        if (user == null) return deny(response, 401, "Требуется вход");
+        if (path.startsWith("/api/admin") && !"admin".equals(user.get("role"))) {
+            return deny(response, 403, "Доступно только администратору");
+        }
+        return true;
+    }
+
+    private boolean deny(HttpServletResponse response, int status, String message) throws IOException {
+        response.setStatus(status);
+        response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write(mapper.writeValueAsString(Map.of("error", message)));
+        return false;
+    }
+
+    /** Текущий пользователь или null (аноним). */
+    @SuppressWarnings("unchecked")
+    public static Map<String, Object> currentUser(HttpServletRequest request) {
+        return (Map<String, Object>) request.getAttribute(USER_ATTR);
+    }
+}

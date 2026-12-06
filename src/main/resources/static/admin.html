@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Админка — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header" id="header"></header>
+  <main class="container">
+    <div class="page-title">
+      <h1>Админка · Пользователи</h1>
+      <span class="spacer"></span>
+      <button class="btn" id="add">＋ Добавить пользователя</button>
+    </div>
+    <div class="error-box" id="error"></div>
+    <div class="table-wrap">
+      <table class="users">
+        <thead>
+          <tr>
+            <th>Логин</th><th>Имя</th><th>Роль</th><th>Карточек</th><th>Создан</th><th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+  </main>
+
+  <dialog id="dlg">
+    <h2 id="dlg-title">Новый пользователь</h2>
+    <div class="error-box" id="dlg-error"></div>
+    <form id="dlg-form" method="dialog">
+      <label class="field"><span>Логин *</span><input type="text" id="d-username" autocomplete="off"></label>
+      <label class="field"><span>Отображаемое имя</span><input type="text" id="d-display" autocomplete="off"></label>
+      <label class="field"><span id="d-pass-label">Пароль *</span><input type="password" id="d-password" autocomplete="new-password"></label>
+      <label class="field"><span>Роль</span>
+        <select id="d-role"><option value="user">user</option><option value="admin">admin</option></select>
+      </label>
+      <label class="switch" style="margin-bottom:16px">
+        <input type="checkbox" id="d-active" checked> Активен (может входить)
+      </label>
+      <div class="form-actions">
+        <button class="btn" id="d-save" value="save">Сохранить</button>
+        <button class="btn secondary" id="d-cancel" type="button">Отмена</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/js/common.js"></script>
+  <script src="/js/admin.js"></script>
+</body>
+</html>

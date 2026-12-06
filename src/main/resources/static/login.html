@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Вход — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="form-card login-card">
+      <a class="logo" href="/">like<span>·</span>it</a>
+      <p class="login-sub">Записная книжка того, что понравилось</p>
+      <div class="error-box" id="error"></div>
+      <form id="form">
+        <label class="field">
+          <span>Логин</span>
+          <input type="text" id="username" autocomplete="username" autofocus required>
+        </label>
+        <label class="field">
+          <span>Пароль</span>
+          <input type="password" id="password" autocomplete="current-password" required>
+        </label>
+        <button class="btn" type="submit" style="width:100%">Войти</button>
+      </form>
+    </div>
+  </div>
+  <script src="/js/common.js"></script>
+  <script>
+    'use strict';
+    const form = document.getElementById('form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearFormError(document.getElementById('error'));
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Не удалось войти');
+        window.location.href = '/app.html';
+      } catch (err) {
+        showFormError(document.getElementById('error'), err.message);
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>
