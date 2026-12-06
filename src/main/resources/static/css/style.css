@@ -355,6 +355,7 @@ label.field > span, .field-label {
 .person { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
 .person .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 14px; }
 .person .name small { display: block; color: var(--muted); font-weight: 500; }
+.people-panel .load-more { width: 100%; margin-top: 10px; }
 .avatar {
   width: 36px; height: 36px; border-radius: 50%; flex: none;
   background: var(--accent-soft); color: var(--accent);

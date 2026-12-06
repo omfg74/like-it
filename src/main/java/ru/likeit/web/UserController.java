@@ -25,21 +25,28 @@ public class UserController {
         this.store = store;
     }
 
-    /** Список активных пользователей для поиска людей и подписок. */
+    private static final int PAGE_SIZE = 50;
+
+    /** Список активных пользователей для поиска людей и подписок, порциями по PAGE_SIZE. */
     @GetMapping("/api/users")
-    public Map<String, Object> list(HttpServletRequest request, @RequestParam(required = false, defaultValue = "") String q) {
+    public Map<String, Object> list(HttpServletRequest request,
+                                    @RequestParam(required = false, defaultValue = "") String q,
+                                    @RequestParam(required = false, defaultValue = "0") int offset) {
         Map<String, Object> me = AuthInterceptor.currentUser(request);
         long myId = ((Number) me.get("id")).longValue();
         String like = "%" + q.trim() + "%";
+        // Запрашиваем на одну запись больше, чтобы понять, есть ли следующая страница
         List<Map<String, Object>> rows = store.queryForList("""
                 SELECT id, username, display_name FROM users
                 WHERE is_active = 1 AND id != ? AND (username LIKE ? OR display_name LIKE ?)
-                ORDER BY username LIMIT 50
-                """, List.of(myId, like, like));
+                ORDER BY username LIMIT ? OFFSET ?
+                """, List.of(myId, like, like, PAGE_SIZE + 1, Math.max(0, offset)));
+        boolean hasMore = rows.size() > PAGE_SIZE;
+        if (hasMore) rows = rows.subList(0, PAGE_SIZE);
         List<Map<String, Object>> users = rows.stream()
                 .map(u -> withFollowing(me, u))
                 .toList();
-        return Map.of("users", users);
+        return Map.of("users", users, "has_more", hasMore);
     }
 
     /** Публичный профиль: данные, счётчики и публичные карточки. */
