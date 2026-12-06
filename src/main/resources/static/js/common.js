@@ -1,25 +1,28 @@
 /* like-it — общие помощники: api, шапка, карточки */
 'use strict';
 
-const CATEGORIES = [
-  ['чай', '🍵'],
-  ['кофе', '☕'],
-  ['вино', '🍷'],
-  ['ресторан', '🍽️'],
-  ['кафе', '🍰'],
-  ['продукт', '🛒'],
-  ['место', '📍'],
-  ['другое', '✨'],
-];
+/* Эмодзи для знакомых тегов, остальные без эмодзи */
+const KNOWN_TAG_EMOJI = {
+  'чай': '🍵',
+  'кофе': '☕',
+  'вино': '🍷',
+  'ресторан': '🍽️',
+  'кафе': '🍰',
+  'продукт': '🛒',
+  'место': '📍',
+  'десерт': '🍰',
+  'ужин': '🌙',
+  'завтрак': '🍳',
+  'подарок': '🎁',
+  'книга': '📚',
+};
 
-function catEmoji(category) {
-  const found = CATEGORIES.find(([c]) => c === category);
-  return found ? found[1] : '✨';
+function tagEmoji(tag) {
+  return KNOWN_TAG_EMOJI[tag] || '';
 }
 
-function catLabel(category) {
-  const found = CATEGORIES.find(([c]) => c === category);
-  return found ? found[0] : 'другое';
+function tagPill(tag) {
+  return `<span class="tag-pill">${tagEmoji(tag) ? tagEmoji(tag) + ' ' : ''}${escapeHtml(tag)}</span>`;
 }
 
 function escapeHtml(s) {
@@ -89,8 +92,8 @@ function renderHeader(me, active) {
     <div class="header-inner">
       <a href="/app.html" class="logo">like<span>·</span>it</a>
       <nav class="nav">
-        ${link('/app.html', 'Моя книжка', 'app')}
-        ${link('/feed.html', 'Лента', 'feed')}
+        ${link('/app.html', 'Мне нравится', 'app')}
+        ${link('/feed.html', 'Друзьям нравится', 'feed')}
         ${me && me.role === 'admin' ? link('/admin.html', 'Админка', 'admin') : ''}
       </nav>
       <div class="header-right">
@@ -116,14 +119,15 @@ function clearFormError(el) {
 function tileHtml(item, { showAuthor = false } = {}) {
   const photo = item.photos && item.photos.length
     ? `<img src="${escapeHtml(item.photos[0].url)}" alt="" loading="lazy">`
-    : catEmoji(item.category);
+    : (item.tags && item.tags.length ? (tagEmoji(item.tags[0]) || '📌') : '📌');
   const icons = [];
   if (item.link) icons.push(`<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" title="Ссылка" onclick="event.stopPropagation()">🔗</a>`);
   if (item.lat != null && item.lng != null) icons.push(`<a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener" title="На карте" onclick="event.stopPropagation()">📍</a>`);
+  const tags = (item.tags || []).slice(0, 3).map(tagPill).join('');
   return `
     <a class="tile" href="/item.html?id=${item.id}">
       <div class="tile-photo">${photo}
-        <span class="tile-badge">${catEmoji(item.category)} ${escapeHtml(catLabel(item.category))}</span>
+        ${tags ? `<span class="tile-badge">${tags}</span>` : ''}
       </div>
       <div class="tile-body">
         <div class="tile-title">${escapeHtml(item.title)}</div>

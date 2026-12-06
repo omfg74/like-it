@@ -289,6 +289,59 @@ dialog {
 dialog::backdrop { background: rgba(43, 39, 36, .4); }
 dialog h2 { margin: 0 0 14px; font-size: 18px; }
 
+/* ---------- Теги ---------- */
+.tag-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.tag-pill button {
+  border: none;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  font-size: 12px;
+  line-height: 1;
+  padding: 0;
+}
+.tags-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 8px 10px;
+  background: #fff;
+  margin-bottom: 4px;
+}
+.tags-input:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.tags-input #tags-pills { display: contents; }
+.tags-input input {
+  border: none;
+  flex: 1;
+  min-width: 120px;
+  padding: 4px;
+  background: transparent;
+}
+.tags-input input:focus {
+  outline: none;
+  border: none;
+  box-shadow: none;
+}
+.chip small { opacity: .7; font-weight: 600; }
+.tile-badge .tag-pill { background: rgba(255, 255, 255, .95); color: var(--accent); }
+
 /* ---------- Прочее ---------- */
 .empty {
   text-align: center;

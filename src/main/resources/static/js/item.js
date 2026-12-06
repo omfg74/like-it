@@ -4,6 +4,8 @@ const itemId = qs('id');
 let existingPhotos = [];   // [{id, url}] уже сохранённые фото
 const removedPhotoIds = []; // id фото, помеченных к удалению
 let newFiles = [];          // File[] ещё не загруженные
+let itemTags = [];          // теги карточки
+let myTagNames = [];        // подсказки: теги пользователя
 
 function photoCellHtml(p) {
   return `
@@ -43,21 +45,59 @@ function renderPhotos() {
   });
 }
 
+/* ---------- Теги ---------- */
+function normalizeTag(s) {
+  return String(s).trim().toLowerCase().replace(/\s+/g, ' ').slice(0, 30);
+}
+
+function renderTags() {
+  const host = document.getElementById('tags-pills');
+  if (!host) return;
+  host.innerHTML = itemTags.map((t) => `
+    <span class="tag-pill">${tagEmoji(t) ? tagEmoji(t) + ' ' : ''}${escapeHtml(t)}
+      <button type="button" data-remove-tag="${escapeHtml(t)}" title="Убрать тег">✕</button>
+    </span>`).join('');
+  host.querySelectorAll('[data-remove-tag]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      itemTags = itemTags.filter((t) => t !== btn.dataset.removeTag);
+      renderTags();
+    });
+  });
+}
+
+function addTagFromInput() {
+  const input = document.getElementById('f-tag');
+  if (!input) return;
+  const t = normalizeTag(input.value);
+  if (!t) return;
+  if (!itemTags.includes(t) && itemTags.length < 10) itemTags.push(t);
+  input.value = '';
+  renderTags();
+}
+
+function renderTagSuggestions() {
+  const dl = document.getElementById('tag-suggestions');
+  if (!dl) return;
+  dl.innerHTML = myTagNames.map((t) => `<option value="${escapeHtml(t)}"></option>`).join('');
+}
+
+/* ---------- Форма ---------- */
 function fillForm(item) {
   document.getElementById('f-title').value = item.title || '';
-  document.getElementById('f-category').value = item.category || 'другое';
+  itemTags = Array.isArray(item.tags) ? [...item.tags] : [];
   document.getElementById('f-comment').value = item.comment || '';
   document.getElementById('f-link').value = item.link || '';
   document.getElementById('f-place').value = item.place || '';
   document.getElementById('f-lat').value = item.lat ?? '';
   document.getElementById('f-lng').value = item.lng ?? '';
   document.getElementById('f-public').checked = !!item.is_public;
+  renderTags();
 }
 
 function collectForm() {
   return {
     title: document.getElementById('f-title').value,
-    category: document.getElementById('f-category').value,
+    tags: itemTags,
     comment: document.getElementById('f-comment').value,
     link: document.getElementById('f-link').value.trim(),
     place: document.getElementById('f-place').value.trim(),
@@ -67,7 +107,7 @@ function collectForm() {
   };
 }
 
-async function uploadQueuedPhotos(id, errBox) {
+async function uploadQueuedPhotos(id) {
   if (!newFiles.length) return;
   const fd = new FormData();
   for (const f of newFiles) fd.append('photos', f);
@@ -80,7 +120,6 @@ async function deleteRemovedPhotos(id) {
   }
 }
 
-/* ---------- Форма (создание / редактирование) ---------- */
 function renderForm(item) {
   document.getElementById('page').innerHTML = `
     <div class="form-card">
@@ -88,11 +127,13 @@ function renderForm(item) {
       <label class="field"><span>Название *</span>
         <input type="text" id="f-title" placeholder="Чай, который зацепил">
       </label>
-      <label class="field"><span>Категория</span>
-        <select id="f-category">
-          ${CATEGORIES.map(([c, e]) => `<option value="${c}">${e} ${c}</option>`).join('')}
-        </select>
-      </label>
+      <div class="field-label">Теги (до 10 — например: чай, вино, ресторан, любимое)</div>
+      <div class="tags-input" id="tags-box">
+        <span id="tags-pills"></span>
+        <input type="text" id="f-tag" list="tag-suggestions" placeholder="Добавить тег…" autocomplete="off">
+        <datalist id="tag-suggestions"></datalist>
+      </div>
+      <div class="hint" style="margin-bottom:14px">Enter или запятая — добавить, ✕ — убрать</div>
       <label class="field"><span>Фотографии (до 10, по 10 МБ)</span></label>
       <div class="photo-grid" id="photo-grid"></div>
       <label class="upload-drop" id="drop">
@@ -125,6 +166,8 @@ function renderForm(item) {
 
   if (item) fillForm(item);
   renderPhotos();
+  renderTags();
+  renderTagSuggestions();
 
   document.getElementById('f-photos').addEventListener('change', (e) => {
     for (const f of e.target.files) {
@@ -133,6 +176,22 @@ function renderForm(item) {
     }
     e.target.value = '';
     renderPhotos();
+  });
+
+  const tagInput = document.getElementById('f-tag');
+  tagInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ',') {
+      e.preventDefault();
+      addTagFromInput();
+    } else if (e.key === 'Backspace' && !tagInput.value && itemTags.length) {
+      itemTags.pop();
+      renderTags();
+    }
+  });
+  tagInput.addEventListener('change', addTagFromInput);
+  // Клик по свободному месту в боксе возвращает фокус в поле
+  document.getElementById('tags-box').addEventListener('click', (e) => {
+    if (e.target.id === 'tags-box') tagInput.focus();
   });
 
   document.getElementById('geo-btn').addEventListener('click', () => {
@@ -147,7 +206,7 @@ function renderForm(item) {
     );
   });
 
-  document.getElementById('save').addEventListener('click', () => save(errBox()));
+  document.getElementById('save').addEventListener('click', save);
 
   const del = document.getElementById('del');
   if (del) {
@@ -189,7 +248,10 @@ async function save() {
 function renderView(item) {
   const a = item.author;
   const rows = [];
-  rows.push(`<div class="row"><span class="k">Категория</span><span class="pill cat">${catEmoji(item.category)} ${escapeHtml(catLabel(item.category))}</span></div>`);
+  const tags = item.tags || [];
+  if (tags.length) {
+    rows.push(`<div class="row"><span class="k">Теги</span><span>${tags.map(tagPill).join(' ')}</span></div>`);
+  }
   if (item.link) rows.push(`<div class="row"><span class="k">Ссылка</span><a href="${escapeHtml(item.link)}" target="_blank" rel="noopener">${escapeHtml(item.link)}</a></div>`);
   if (item.place) rows.push(`<div class="row"><span class="k">Место</span>${escapeHtml(item.place)}</div>`);
   if (item.lat != null && item.lng != null) {
@@ -211,7 +273,6 @@ function renderView(item) {
 (async () => {
   const me = await getMe();
   renderHeader(me || { username: '', display_name: '', role: '' }, 'item');
-  // Для анонима на публичной карточке шапку рисуем упрощённо
   if (!me) {
     document.getElementById('header').innerHTML = `
       <div class="header-inner">
@@ -223,14 +284,22 @@ function renderView(item) {
   const err = errBox();
   if (!itemId) {
     if (!me) { window.location.href = '/login.html'; return; }
+    try {
+      const tagsData = await api('/api/my-tags');
+      myTagNames = tagsData.tags.map((t) => t.name);
+    } catch { /* подсказки необязательны */ }
     renderForm(null);
     return;
   }
 
   try {
     const data = await api(`/api/items/${itemId}`);
-    document.getElementById('back').href = me ? '/app.html' : `javascript:history.back()`;
+    document.getElementById('back').href = me ? '/app.html' : 'javascript:history.back()';
     if (data.is_owner) {
+      try {
+        const tagsData = await api('/api/my-tags');
+        myTagNames = tagsData.tags.map((t) => t.name);
+      } catch { /* подсказки необязательны */ }
       existingPhotos = data.item.photos;
       renderForm(data.item);
     } else {

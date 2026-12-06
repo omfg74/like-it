@@ -88,6 +88,14 @@ public class UserController {
         return Map.of("ok", true);
     }
 
+    /** Теги текущего пользователя с количеством карточек. */
+    @GetMapping("/api/my-tags")
+    public Map<String, Object> myTags(HttpServletRequest request) {
+        Map<String, Object> me = AuthInterceptor.currentUser(request);
+        long myId = ((Number) me.get("id")).longValue();
+        return Map.of("tags", store.myTags(myId));
+    }
+
     /** Лента: публичные карточки тех, на кого подписан. */
     @GetMapping("/api/feed")
     public Map<String, Object> feed(HttpServletRequest request) {

@@ -2,6 +2,7 @@ package ru.likeit.web;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
@@ -24,9 +25,6 @@ import ru.likeit.data.Uploads;
 @RestController
 public class ItemController {
 
-    private static final List<String> CATEGORIES =
-            List.of("чай", "кофе", "вино", "ресторан", "кафе", "продукт", "место", "другое");
-
     private final Store store;
     private final Uploads uploads;
 
@@ -39,25 +37,33 @@ public class ItemController {
     @GetMapping("/api/items")
     public Map<String, Object> list(HttpServletRequest request,
                                     @RequestParam(required = false) String q,
-                                    @RequestParam(required = false) String category) {
+                                    @RequestParam(required = false) String tag) {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         long userId = ((Number) user.get("id")).longValue();
 
-        StringBuilder sql = new StringBuilder("SELECT * FROM items WHERE user_id = ?");
+        StringBuilder sql = new StringBuilder("SELECT i.* FROM items i WHERE i.user_id = ?");
         List<Object> params = new ArrayList<>();
         params.add(userId);
-        if (category != null && CATEGORIES.contains(category)) {
-            sql.append(" AND category = ?");
-            params.add(category);
+        if (tag != null && !tag.isBlank()) {
+            sql.append("""
+                     AND EXISTS (SELECT 1 FROM item_tags it
+                                 JOIN tags t ON t.id = it.tag_id
+                                 WHERE it.item_id = i.id AND t.name = ?)""");
+            params.add(tag.trim().toLowerCase());
         }
         if (q != null && !q.isBlank()) {
             String like = "%" + q.trim() + "%";
-            sql.append(" AND (title LIKE ? OR comment LIKE ? OR place LIKE ?)");
+            sql.append(" AND (i.title LIKE ? OR i.comment LIKE ? OR i.place LIKE ?");
             params.add(like);
             params.add(like);
+            params.add(like);
+            sql.append("""
+                     OR EXISTS (SELECT 1 FROM item_tags it2
+                                JOIN tags t2 ON t2.id = it2.tag_id
+                                WHERE it2.item_id = i.id AND t2.name LIKE ?))""");
             params.add(like);
         }
-        sql.append(" ORDER BY datetime(created_at) DESC, id DESC LIMIT 500");
+        sql.append(" ORDER BY datetime(i.created_at) DESC, i.id DESC LIMIT 500");
         List<Map<String, Object>> items = store.queryForList(sql.toString(), params).stream()
                 .map(i -> store.itemDto(i, false))
                 .toList();
@@ -70,9 +76,10 @@ public class ItemController {
         long userId = ((Number) user.get("id")).longValue();
         Payload v = parsePayload(body);
         long id = store.insert(
-                "INSERT INTO items (user_id, title, category, comment, link, place, lat, lng, is_public) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                userId, v.title(), v.category(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic());
+                "INSERT INTO items (user_id, title, comment, link, place, lat, lng, is_public) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                userId, v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic());
+        attachTags(id, v.tags());
         return Map.of("item", store.itemDto(store.itemById(id), false));
     }
 
@@ -103,13 +110,15 @@ public class ItemController {
             throw new ApiException(403, "Можно редактировать только свои карточки");
         }
         Payload v = parsePayload(body);
+        store.detachAllTags(id);
         store.update("""
                 UPDATE items
-                SET title = ?, category = ?, comment = ?, link = ?, place = ?, lat = ?, lng = ?, is_public = ?,
+                SET title = ?, comment = ?, link = ?, place = ?, lat = ?, lng = ?, is_public = ?,
                     updated_at = datetime('now')
                 WHERE id = ?
                 """,
-                v.title(), v.category(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic(), id);
+                v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic(), id);
+        attachTags(id, v.tags());
         return Map.of("item", store.itemDto(store.itemById(id), false));
     }
 
@@ -168,23 +177,46 @@ public class ItemController {
     }
 
     // --- Разбор payload ---
-    private record Payload(String title, String category, String comment, String link,
+    private record Payload(String title, List<String> tags, String comment, String link,
                            String place, Double lat, Double lng, int isPublic) {
     }
 
     private static Payload parsePayload(Map<String, Object> body) {
         String title = str(body.get("title")).trim();
         if (title.isEmpty()) throw new ApiException(400, "Укажите название");
-        String category = CATEGORIES.contains(str(body.get("category"))) ? str(body.get("category")) : "другое";
+        List<String> tags = parseTags(body.get("tags"));
+        if (tags.isEmpty()) {
+            // Совместимость: старое поле category превращаем в тег
+            tags = parseTags(List.of(body.get("category")));
+        }
         return new Payload(
                 title,
-                category,
+                tags,
                 str(body.get("comment")),
                 str(body.get("link")).trim(),
                 str(body.get("place")).trim(),
                 coord(body.get("lat")),
                 coord(body.get("lng")),
                 Boolean.TRUE.equals(body.get("is_public")) ? 1 : 0);
+    }
+
+    /** Нормализация тегов: нижний регистр, схлопывание пробелов, дедуп, максимум 10 по 30 символов. */
+    private static List<String> parseTags(Object raw) {
+        if (!(raw instanceof List<?> list)) return List.of();
+        LinkedHashSet<String> out = new LinkedHashSet<>();
+        for (Object o : list) {
+            String tag = str(o).trim().toLowerCase().replaceAll("\\s+", " ");
+            if (tag.isEmpty() || tag.length() > 30) continue;
+            out.add(tag);
+            if (out.size() >= 10) break;
+        }
+        return List.copyOf(out);
+    }
+
+    private void attachTags(long itemId, List<String> tags) {
+        for (String name : tags) {
+            store.attachTag(itemId, store.tagIdByName(name));
+        }
     }
 
     private static Double coord(Object o) {
