@@ -138,6 +138,7 @@ function tileHtml(item, { showAuthor = false } = {}) {
     ? `<img src="${escapeHtml(item.photos[0].url)}" alt="" loading="lazy">`
     : (item.tags && item.tags.length ? (tagEmoji(item.tags[0]) || '📌') : '📌');
   const icons = [];
+  if (window.ME && item.user_id === window.ME.id) icons.push(`<a href="/item-edit.html?id=${item.id}" title="Редактировать" onclick="event.stopPropagation()">✏️</a>`);
   if (item.link) icons.push(`<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" title="Ссылка" onclick="event.stopPropagation()">🔗</a>`);
   if (item.lat != null && item.lng != null) icons.push(`<a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener" title="На карте" onclick="event.stopPropagation()">📍</a>`);
   const tags = (item.tags || []).slice(0, 3).map(tagPill).join('');
