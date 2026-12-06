@@ -65,7 +65,7 @@ public class TelegramBot {
             log.info("TELEGRAM_BOT_TOKEN не задан — привязка Telegram и регистрация недоступны");
             return;
         }
-        Map<String, Object> me = call("getMe", Map.of());
+        Map<String, Object> me = castMap(call("getMe", Map.of()));
         if (me == null) {
             log.error("Не удалось подключиться к Telegram (getMe) — бот не запущен");
             return;
@@ -83,11 +83,10 @@ public class TelegramBot {
         long offset = 0;
         while (true) {
             try {
-                Map<String, Object> response = call("getUpdates",
+                Object result = call("getUpdates",
                         Map.of("offset", offset, "timeout", 25, "allowed_updates", List.of("message")));
-                if (response != null) {
-                    @SuppressWarnings("unchecked")
-                    List<Map<String, Object>> updates = (List<Map<String, Object>>) response.getOrDefault("result", List.of());
+                if (result != null) {
+                    List<Map<String, Object>> updates = castList(result);
                     for (Map<String, Object> update : updates) {
                         offset = Math.max(offset, ((Number) update.get("update_id")).longValue() + 1);
                         handleMessage(update);
@@ -165,8 +164,8 @@ public class TelegramBot {
         call("sendMessage", Map.of("chat_id", chatId, "text", text));
     }
 
-    /** Вызов метода Bot API, null при любой ошибке (ошибки уже залогированы). */
-    private Map<String, Object> call(String method, Map<String, Object> params) {
+    /** Вызов метода Bot API, возвращает поле result (любого типа) или null при ошибке. */
+    private Object call(String method, Map<String, Object> params) {
         try {
             HttpRequest request = HttpRequest.newBuilder()
                     .uri(URI.create(API + botToken + "/" + method))
@@ -184,13 +183,21 @@ public class TelegramBot {
                 log.warn("Telegram API {}: ok=false: {}", method, parsed.get("description"));
                 return null;
             }
-            @SuppressWarnings("unchecked")
-            Map<String, Object> result = (Map<String, Object>) parsed.get("result");
-            return result;
+            return parsed.get("result");
         } catch (Exception e) {
             log.warn("Telegram API {}: {}", method, e.getMessage());
             return null;
         }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> castMap(Object o) {
+        return o instanceof Map ? (Map<String, Object>) o : null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> castList(Object o) {
+        return o instanceof List ? (List<Map<String, Object>>) o : List.of();
     }
 
     /** SQLite-даты вида "2026-12-06 12:00:00" (UTC) — проверка истечения. */
