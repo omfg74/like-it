@@ -94,9 +94,9 @@ function renderHeader(me, active) {
     <div class="header-inner">
       <a href="/app.html" class="logo">like<span>·</span>it</a>
       <nav class="nav">
-        ${link('/app.html', 'Мне нравится', 'app')}
+        ${link('/app.html', 'like-it', 'app')}
         ${link('/want.html', 'Want-it', 'want')}
-        ${link('/feed.html', 'Друзьям нравится', 'feed')}
+        ${link('/feed.html', 'see-it', 'feed')}
         ${me && me.role === 'admin' ? link('/admin.html', 'Админка', 'admin') : ''}
       </nav>
       <div class="header-right">
