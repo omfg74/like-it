@@ -237,7 +237,8 @@ async function save() {
     }
     await deleteRemovedPhotos(id).catch(() => {});
     await uploadQueuedPhotos(id);
-    window.location.href = `/item.html?id=${id}`;
+    // Новая карточка — возвращаемся на страницу «Мне нравится», редактирование — остаёмся в карточке
+    window.location.href = itemId ? `/item.html?id=${id}` : '/app.html';
   } catch (e) {
     showFormError(err, e.message);
     btn.disabled = false;

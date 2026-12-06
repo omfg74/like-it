@@ -7,7 +7,7 @@ RUN mvn -q -B package -DskipTests
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
-COPY --from=build /src/target/like-it-1.3.0.jar app.jar
+COPY --from=build /src/target/like-it-1.3.1.jar app.jar
 ENV DATA_DIR=/app/data
 EXPOSE 3000
 VOLUME ["/app/data"]
