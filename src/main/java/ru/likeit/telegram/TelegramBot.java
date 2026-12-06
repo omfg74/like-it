@@ -5,9 +5,9 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
@@ -22,8 +22,9 @@ import ru.likeit.data.Store;
 /**
  * Telegram-бот для обязательной привязки аккаунта при регистрации.
  * Long polling вместо webhook — работает за NAT без публичного адреса.
- * Пользователь жмёт /start &lt;token&gt; в боте, сервер связывает telegram_id
- * с аккаунтом и активирует его. Без валидного токена бот ничего не делает.
+ * Аккаунт создаётся на сайте (неактивным), затем в боте: /start → логин →
+ * инвайт-код — бот связывает telegram_id с аккаунтом и активирует его.
+ * Без валидного инвайт-кода активация невозможна.
  */
 @Component
 public class TelegramBot {
@@ -34,6 +35,9 @@ public class TelegramBot {
 
     private final Store store;
     private final ObjectMapper mapper;
+
+    /** Диалог привязки по chatId: "" — ждём логин, иначе — ждём инвайт-код для этого логина. */
+    private final Map<Long, String> pendingLogins = new ConcurrentHashMap<>();
 
     private final String botToken;
     private final HttpClient http = HttpClient.newBuilder()
@@ -54,7 +58,7 @@ public class TelegramBot {
         return !botToken.isEmpty();
     }
 
-    /** @username бота (из getMe) — для ссылок t.me/&lt;username&gt;?start=... */
+    /** @username бота (из getMe) — для ссылок t.me/&lt;username&gt; со страницы регистрации. */
     public String botUsername() {
         return botUsername;
     }
@@ -113,50 +117,97 @@ public class TelegramBot {
     private void handleMessage(Map<String, Object> update) {
         Map<String, Object> message = (Map<String, Object>) update.get("message");
         if (message == null) return;
-        String text = String.valueOf(message.getOrDefault("text", ""));
-        if (!text.startsWith("/start")) return;
+        String text = String.valueOf(message.getOrDefault("text", "")).trim();
         Map<String, Object> chat = (Map<String, Object>) message.get("chat");
         Map<String, Object> from = (Map<String, Object>) message.get("from");
         if (chat == null || from == null) return;
 
         long chatId = ((Number) chat.get("id")).longValue();
-        String[] parts = text.trim().split("\\s+");
-        if (parts.length < 2 || parts[1].isBlank()) {
-            send(chatId, "Это бот подтверждения регистрации like-it. Перейдите по ссылке со страницы регистрации сайта.");
+        long telegramId = ((Number) from.get("id")).longValue();
+
+        if (text.startsWith("/cancel")) {
+            pendingLogins.remove(chatId);
+            send(chatId, "Отменил. Когда будете готовы — отправьте /start заново.");
             return;
         }
-        send(chatId, bind(parts[1], from));
+        if (text.startsWith("/start")) {
+            pendingLogins.put(chatId, "");
+            send(chatId, "Привет! Это бот подтверждения регистрации like-it.\n"
+                    + "Отправьте логин, указанный при регистрации на сайте.");
+            return;
+        }
+
+        String pending = pendingLogins.get(chatId);
+        if (pending == null) {
+            send(chatId, "Отправьте /start, чтобы подтвердить регистрацию.");
+            return;
+        }
+        if (pending.isEmpty()) {
+            handleLogin(chatId, telegramId, text.toLowerCase());
+        } else {
+            handleInvite(chatId, telegramId, pending, text.toUpperCase(),
+                    String.valueOf(from.getOrDefault("username", "")));
+        }
     }
 
-    /** Привязка Telegram к аккаунту по одноразовому токену. Возвращает текст ответа. */
-    private String bind(String token, Map<String, Object> from) {
-        long telegramId = ((Number) from.get("id")).longValue();
-        String telegramUsername = String.valueOf(from.getOrDefault("username", ""));
-
-        Map<String, Object> bind = store.bindTokenByValue(token);
-        if (bind == null) {
-            return "Ссылка недействительна или уже использована. Запросите новую на странице регистрации.";
+    /** Шаг 1: находим неактивный аккаунт по логину и переходим к вводу инвайт-кода. */
+    private void handleLogin(long chatId, long telegramId, String username) {
+        Map<String, Object> user = store.userByUsername(username);
+        if (user == null) {
+            send(chatId, "Аккаунт с логином «" + username + "» не найден. "
+                    + "Зарегистрируйтесь на сайте и отправьте логин ещё раз.");
+            return; // остаёмся на шаге ввода логина
         }
-        String expiresAt = (String) bind.get("expires_at");
-        if (isExpired(expiresAt)) {
-            store.update("DELETE FROM bind_tokens WHERE token = ?", token);
-            return "Срок действия ссылки истёк. Откройте страницу регистрации заново или войдите на сайте под своим логином и паролем — там пришлём новую ссылку.";
+        if (isActive(user)) {
+            pendingLogins.remove(chatId);
+            send(chatId, "Аккаунт «" + username + "» уже подтверждён — просто войдите на сайте.");
+            return;
         }
+        Long taken = store.userIdByTelegram(telegramId);
+        if (taken != null && taken != ((Number) user.get("id")).longValue()) {
+            pendingLogins.remove(chatId);
+            send(chatId, "Этот Telegram уже привязан к другому аккаунту.");
+            return;
+        }
+        pendingLogins.put(chatId, username);
+        send(chatId, "Теперь отправьте инвайт-код, полученный от администратора.");
+    }
 
-        long userId = ((Number) bind.get("user_id")).longValue();
-        Map<String, Object> user = store.userById(userId);
-        if (user == null) return "Пользователь не найден.";
-
+    /** Шаг 2: атомарно занимаем инвайт, привязываем Telegram и активируем аккаунт. */
+    private void handleInvite(long chatId, long telegramId, String username, String code, String telegramUsername) {
+        Map<String, Object> user = store.userByUsername(username);
+        if (user == null) {
+            pendingLogins.remove(chatId);
+            send(chatId, "Аккаунт «" + username + "» не найден. Зарегистрируйтесь на сайте и начните заново: /start");
+            return;
+        }
+        long userId = ((Number) user.get("id")).longValue();
+        if (isActive(user)) {
+            pendingLogins.remove(chatId);
+            send(chatId, "Аккаунт «" + username + "» уже подтверждён — просто войдите на сайте.");
+            return;
+        }
         Long taken = store.userIdByTelegram(telegramId);
         if (taken != null && taken != userId) {
-            return "Этот Telegram уже привязан к другому аккаунту.";
+            pendingLogins.remove(chatId);
+            send(chatId, "Этот Telegram уже привязан к другому аккаунту.");
+            return;
         }
-
+        // Атомарно занимаем инвайт; если его успел занять другой — просим ввести ещё раз
+        if (!store.claimInvite(code, userId)) {
+            send(chatId, "Инвайт-код недействителен или уже использован. Отправьте другой код "
+                    + "или /cancel, чтобы начать заново.");
+            return; // остаёмся на шаге ввода кода
+        }
         store.update("UPDATE users SET telegram_id = ?, telegram_username = ?, is_active = 1 WHERE id = ?",
                 telegramId, telegramUsername, userId);
-        store.update("DELETE FROM bind_tokens WHERE token = ?", token);
-        log.info("Аккаунт {} привязан к Telegram @{}", user.get("username"), telegramUsername);
-        return "✅ Готово! Аккаунт «" + user.get("username") + "» подтверждён. Возвращайтесь на сайт и входите как обычно.";
+        pendingLogins.remove(chatId);
+        log.info("Аккаунт {} активирован через бота, Telegram привязан", username);
+        send(chatId, "✅ Готово! Аккаунт «" + username + "» подтверждён. Возвращайтесь на сайт и входите как обычно.");
+    }
+
+    private static boolean isActive(Map<String, Object> user) {
+        return ((Number) user.get("is_active")).intValue() == 1;
     }
 
     private void send(long chatId, String text) {
@@ -198,15 +249,5 @@ public class TelegramBot {
     @SuppressWarnings("unchecked")
     private static List<Map<String, Object>> castList(Object o) {
         return o instanceof List ? (List<Map<String, Object>>) o : List.of();
-    }
-
-    /** SQLite-даты вида "2026-12-06 12:00:00" (UTC) — проверка истечения. */
-    private static boolean isExpired(String expiresAt) {
-        if (expiresAt == null || expiresAt.isBlank()) return false;
-        try {
-            return Instant.parse(expiresAt.replace(' ', 'T') + "Z").isBefore(Instant.now());
-        } catch (Exception e) {
-            return false;
-        }
     }
 }

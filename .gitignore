@@ -1,5 +1,5 @@
 .env
-data/
+/data/
 target/
 .idea/
 *.iml
