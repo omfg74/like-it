@@ -19,15 +19,17 @@ import ru.likeit.data.Store;
 
 /**
  * Разбирает JWT из cookie и кладёт текущего пользователя в атрибут запроса.
- * Публичные GET-эндпоинты (публичные карточки и профили) допускают анонимов,
- * остальные /api/** требуют входа, /api/admin/** — роли admin.
+ * Публичные эндпоинты входа/регистрации допускают анонимов, публичные GET
+ * (карточки и профили по ссылке) — тоже. Остальные /api/** требуют входа,
+ * /api/admin/** — роли admin.
  */
 @Component
 public class AuthInterceptor implements HandlerInterceptor {
 
     public static final String USER_ATTR = "currentUser";
 
-    private static final Set<String> PUBLIC_PATHS = Set.of("/api/auth/login", "/api/health");
+    private static final Set<String> PUBLIC_PATHS = Set.of(
+            "/api/auth/login", "/api/auth/register", "/api/auth/bind-link", "/api/auth/bind-status", "/api/health");
 
     private final JwtService jwtService;
     private final Store store;

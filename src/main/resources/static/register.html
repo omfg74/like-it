@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Регистрация — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <div class="login-wrap">
+    <div class="form-card login-card">
+      <a class="logo" href="/">like<span>·</span>it</a>
+      <p class="login-sub">Регистрация по инвайт-коду</p>
+
+      <div id="step-form">
+        <div class="error-box" id="error"></div>
+        <form id="form">
+          <label class="field">
+            <span>Инвайт-код</span>
+            <input type="text" id="invite" autocomplete="off" placeholder="XXXX-XXXX" autofocus required>
+          </label>
+          <label class="field">
+            <span>Логин</span>
+            <input type="text" id="username" autocomplete="username" required>
+          </label>
+          <label class="field">
+            <span>Отображаемое имя</span>
+            <input type="text" id="display" autocomplete="nickname">
+          </label>
+          <label class="field">
+            <span>Пароль</span>
+            <input type="password" id="password" autocomplete="new-password" required>
+          </label>
+          <button class="btn" type="submit" style="width:100%">Зарегистрироваться</button>
+        </form>
+        <p class="login-sub" style="margin-top:16px">Уже есть аккаунт? <a href="/login.html">Войти</a></p>
+      </div>
+
+      <div id="step-bind" style="display:none">
+        <div class="ok-box" id="bind-ok"></div>
+        <p class="bind-hint">Осталось подтвердить аккаунт: откройте бота и нажмите <b>Start</b> — он свяжет ваш Telegram
+          с аккаунтом и активирует его.</p>
+        <a class="btn tg" id="bind-link" href="#" target="_blank" rel="noopener" style="width:100%">Привязать Telegram</a>
+        <p class="bind-hint" id="bind-done" style="display:none">✅ Бот подтвердил аккаунт — теперь
+          <a href="/login.html">войдите</a> с логином и паролем.</p>
+      </div>
+
+      <details class="rebind">
+        <summary>Потеряли ссылку подтверждения?</summary>
+        <div class="error-box" id="rebind-error"></div>
+        <form id="rebind-form">
+          <label class="field"><span>Логин</span><input type="text" id="r-username" autocomplete="username"></label>
+          <label class="field"><span>Пароль</span><input type="password" id="r-password" autocomplete="current-password"></label>
+          <button class="btn secondary small" type="submit" style="width:100%">Прислать новую ссылку</button>
+        </form>
+      </details>
+    </div>
+  </div>
+  <script>
+    'use strict';
+    const error = document.getElementById('error');
+    const rebindError = document.getElementById('rebind-error');
+    let pollTimer = null;
+
+    function showBind(data) {
+      document.getElementById('step-form').style.display = 'none';
+      document.getElementById('step-bind').style.display = 'block';
+      document.getElementById('bind-ok').textContent = 'Аккаунт «' + document.getElementById('username').value.trim() + '» создан';
+      const link = document.getElementById('bind-link');
+      link.href = data.bind_url;
+      // Когда бот привяжет аккаунт — покажем подсказку и спрячем кнопку
+      clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        const res = await fetch('/api/auth/bind-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('username').value.trim(),
+            password: document.getElementById('password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && !data.confirmed) return; // ещё не подтвердил — ждём
+        clearInterval(pollTimer);
+        link.style.display = 'none';
+        document.getElementById('bind-done').style.display = 'block';
+      }, 3000);
+    }
+
+    document.getElementById('form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearFormError(error);
+      const btn = e.target.querySelector('button');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            invite_code: document.getElementById('invite').value.trim(),
+            username: document.getElementById('username').value.trim(),
+            display_name: document.getElementById('display').value.trim(),
+            password: document.getElementById('password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Не удалось зарегистрироваться');
+        showBind(data);
+      } catch (err) {
+        showFormError(error, err.message);
+        btn.disabled = false;
+      }
+    });
+
+    document.getElementById('rebind-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      clearFormError(rebindError);
+      try {
+        const res = await fetch('/api/auth/bind-link', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            username: document.getElementById('r-username').value.trim(),
+            password: document.getElementById('r-password').value,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || 'Не удалось получить ссылку');
+        document.getElementById('username').value = document.getElementById('r-username').value.trim();
+        document.getElementById('password').value = document.getElementById('r-password').value;
+        showBind(data);
+      } catch (err) {
+        showFormError(rebindError, err.message);
+      }
+    });
+  </script>
+</body>
+</html>

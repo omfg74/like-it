@@ -7,5 +7,6 @@ services:
       - "3000:3000"
     environment:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET обязателен, см. .env}
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
     volumes:
       - ./data:/app/data

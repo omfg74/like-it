@@ -362,6 +362,20 @@ dialog h2 { margin: 0 0 14px; font-size: 18px; }
 .login-sub { text-align: center; color: var(--muted); margin: 0 0 22px; font-size: 14px; }
 .back-link { display: inline-block; margin-bottom: 14px; font-size: 14px; font-weight: 600; }
 
+/* ---------- Регистрация ---------- */
+.ok-box {
+  background: #e7f5ee; color: var(--ok);
+  border-radius: 12px; padding: 10px 14px; margin-bottom: 14px; font-size: 14px;
+}
+.bind-hint { color: var(--muted); font-size: 14px; margin: 0 0 14px; }
+.btn.tg { background: #229ED9; color: #fff; text-align: center; display: block; }
+.btn.tg:hover { background: #1d8dc2; }
+.rebind { margin-top: 18px; font-size: 13.5px; }
+.rebind summary { color: var(--muted); cursor: pointer; }
+.rebind form { margin-top: 10px; }
+.muted { color: var(--muted); }
+.invites-hint { color: var(--muted); font-size: 14px; margin: -6px 0 12px; }
+
 /* ---------- Want-it ---------- */
 .tile[data-href] { cursor: pointer; }
 .tile-want { margin-top: auto; padding-top: 2px; }

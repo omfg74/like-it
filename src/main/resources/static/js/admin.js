@@ -10,8 +10,9 @@ async function loadUsers() {
       <td>${escapeHtml(u.display_name || '')}</td>
       <td>
         <span class="pill ${u.role === 'admin' ? 'role' : 'priv'}">${u.role}</span>
-        ${u.is_active ? '' : '<span class="pill off">отключён</span>'}
+        ${u.is_active ? '' : '<span class="pill off">не подтверждён</span>'}
       </td>
+      <td>${u.telegram_username ? '@' + escapeHtml(u.telegram_username) : '<span class="muted">—</span>'}</td>
       <td>${u.items_count}</td>
       <td>${fmtDate(u.created_at)}</td>
       <td class="actions">
@@ -89,15 +90,59 @@ async function removeUser(id, name) {
   }
 }
 
+/* --- Инвайт-коды --- */
+
+async function loadInvites() {
+  const data = await api('/api/admin/invites');
+  document.getElementById('invite-rows').innerHTML = data.invites.map((i) => `
+    <tr>
+      <td><b>${escapeHtml(i.code)}</b></td>
+      <td>${i.used
+        ? `использован · ${escapeHtml(i.used_by_username || '')}`
+        : '<span class="pill pub">свободен</span>'}</td>
+      <td>${fmtDate(i.created_at)}</td>
+      <td class="actions">
+        ${i.used ? '' : `<button class="btn small secondary" data-copy="${escapeHtml(i.code)}">Скопировать</button>
+        <button class="btn small danger" data-revoke="${escapeHtml(i.code)}">Удалить</button>`}
+      </td>
+    </tr>`).join('') || '<tr><td colspan="4" class="muted">Инвайтов ещё нет</td></tr>';
+  document.querySelectorAll('[data-copy]').forEach((b) =>
+    b.addEventListener('click', () => navigator.clipboard.writeText(b.dataset.copy)));
+  document.querySelectorAll('[data-revoke]').forEach((b) =>
+    b.addEventListener('click', () => revokeInvite(b.dataset.revoke)));
+}
+
+async function createInvite() {
+  try {
+    const data = await api('/api/admin/invites', { method: 'POST' });
+    try { await navigator.clipboard.writeText(data.code); } catch { /* буфер недоступен — код виден в списке */ }
+    await loadInvites();
+  } catch (e) {
+    showFormError(document.getElementById('invites-error'), e.message);
+  }
+}
+
+async function revokeInvite(code) {
+  if (!confirm(`Удалить неиспользованный инвайт ${code}?`)) return;
+  try {
+    await api(`/api/admin/invites/${encodeURIComponent(code)}`, { method: 'DELETE' });
+    await loadInvites();
+  } catch (e) {
+    showFormError(document.getElementById('invites-error'), e.message);
+  }
+}
+
 (async () => {
   const me = await requireAuth();
   renderHeader(me, 'admin');
   if (me.role !== 'admin') { window.location.href = '/app.html'; return; }
   document.getElementById('add').addEventListener('click', openAdd);
+  document.getElementById('invite-add').addEventListener('click', createInvite);
   document.getElementById('d-save').addEventListener('click', (e) => {
     e.preventDefault();
     saveUser();
   });
   document.getElementById('d-cancel').addEventListener('click', () => document.getElementById('dlg').close());
   await loadUsers();
+  await loadInvites();
 })();
