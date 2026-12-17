@@ -2,6 +2,11 @@ server:
   port: 3000
 
 spring:
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          no-cache: true
   datasource:
     url: jdbc:sqlite:${DATA_DIR:./data}/like-it.db
     driver-class-name: org.sqlite.JDBC

@@ -103,7 +103,44 @@ function clearModelList() {
   document.getElementById('v-models-list').replaceChildren();
 }
 
-function showModelList(models, result) {
+function visionFailureText(error) {
+  const message = error instanceof Error ? error.message.trim() : '';
+  if (message === 'Failed to fetch' || message === 'NetworkError when attempting to fetch resource.') {
+    return 'Не удалось связаться с сервером like-it';
+  }
+  if (!message) return 'Сервер не прислал текст ошибки';
+  return message;
+}
+
+function showVisionStatus(text, kind) {
+  const result = document.getElementById('v-check-result');
+  result.className = 'hint vision-status' + (kind ? ' ' + kind : '');
+  result.textContent = text;
+}
+
+function setVisionBusy(busy) {
+  for (const id of ['v-save', 'v-models', 'v-check']) {
+    document.getElementById(id).disabled = busy;
+  }
+}
+
+async function withVisionAction(pending, action) {
+  const err = document.getElementById('vision-error');
+  clearFormError(err);
+  showVisionStatus(pending, 'pending');
+  setVisionBusy(true);
+  try {
+    await action();
+  } catch (e) {
+    const message = visionFailureText(e);
+    showVisionStatus(message, 'error');
+    showFormError(err, message);
+  } finally {
+    setVisionBusy(false);
+  }
+}
+
+function showModelList(models) {
   if (!Array.isArray(models)) throw new Error('Сервер не вернул список моделей');
   for (const id of models) {
     if (typeof id !== 'string' || !id.trim()) throw new Error('Сервер вернул список моделей в неожиданном виде');
@@ -111,10 +148,10 @@ function showModelList(models, result) {
   const host = document.getElementById('v-models-list');
   host.replaceChildren();
   if (models.length === 0) {
-    result.textContent = 'Сервис не вернул ни одной модели.';
+    showVisionStatus('Сервис не вернул ни одной модели.', 'error');
     return;
   }
-  result.textContent = 'Нажмите модель, чтобы подставить её ID. Это ничего не сохраняет и не включает распознавание.';
+  showVisionStatus('Нажмите модель, чтобы подставить её ID. Это ничего не сохраняет и не включает распознавание.', 'ok');
   const current = document.getElementById('v-model').value;
   for (const id of models) {
     const button = document.createElement('button');
@@ -171,54 +208,37 @@ async function saveVision() {
     saveUser();
   });
   document.getElementById('d-cancel').addEventListener('click', () => document.getElementById('dlg').close());
-  document.getElementById('v-save').addEventListener('click', async () => {
-    try {
-      await saveVision();
-      clearModelList();
-      document.getElementById('v-check-result').textContent = 'Настройки сохранены. Доступность модели нужно проверить заново.';
-    } catch (e) {
-      showFormError(document.getElementById('vision-error'), e.message);
-    }
-  });
-  document.getElementById('v-models').addEventListener('click', async () => {
-    const err = document.getElementById('vision-error');
-    const result = document.getElementById('v-check-result');
-    clearFormError(err);
+  document.getElementById('v-save').addEventListener('click', () => withVisionAction('Сохраняем настройки…', async () => {
+    await saveVision();
     clearModelList();
-    result.textContent = 'Запрашиваем список моделей…';
-    try {
-      await saveVision();
-      const data = await api('/api/admin/vision/models', { method: 'POST' });
-      showModelList(data.models, result);
-    } catch (e) {
-      result.textContent = '';
-      showFormError(err, e.message);
+    showVisionStatus('Настройки сохранены. Доступность модели нужно проверить заново.', 'ok');
+  }));
+  document.getElementById('v-models').addEventListener('click', () => withVisionAction('Запрашиваем список моделей…', async () => {
+    clearModelList();
+    await saveVision();
+    const data = await api('/api/admin/vision/models', { method: 'POST' });
+    showModelList(data.models);
+  }));
+  document.getElementById('v-check').addEventListener('click', () => withVisionAction('Проверяем, принимает ли модель изображение…', async () => {
+    await saveVision();
+    const status = await api('/api/admin/vision/check', { method: 'POST' });
+    if (status.available === true) {
+      showVisionStatus('Модель доступна. Кнопку «Распознать» можно нажимать.', 'ok');
+      return;
     }
-  });
-  document.getElementById('v-check').addEventListener('click', async () => {
-    const err = document.getElementById('vision-error');
-    const result = document.getElementById('v-check-result');
-    clearFormError(err);
-    result.textContent = 'Проверяем, принимает ли модель изображение…';
-    try {
-      await saveVision();
-      const status = await api('/api/admin/vision/check', { method: 'POST' });
-      if (status.available === true) {
-        result.textContent = 'Модель доступна. Кнопку «Распознать» можно нажимать.';
-      } else if (typeof status.reason === 'string' && status.reason) {
-        result.textContent = status.reason;
-      } else {
-        throw new Error('Сервер не сообщил, доступна ли модель');
-      }
-    } catch (e) {
-      result.textContent = '';
-      showFormError(err, e.message);
+    if (typeof status.reason === 'string' && status.reason) {
+      showVisionStatus(status.reason, 'error');
+      showFormError(document.getElementById('vision-error'), status.reason);
+      return;
     }
-  });
+    throw new Error('Сервер не сообщил, доступна ли модель');
+  }));
   await loadUsers();
   try {
     await loadVision();
   } catch (e) {
-    showFormError(document.getElementById('vision-error'), e.message);
+    const message = visionFailureText(e);
+    showVisionStatus(message, 'error');
+    showFormError(document.getElementById('vision-error'), message);
   }
 })();
