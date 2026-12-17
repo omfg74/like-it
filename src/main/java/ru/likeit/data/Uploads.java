@@ -18,6 +18,8 @@ import ru.likeit.web.ApiException;
 @Component
 public class Uploads {
 
+    public static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
+
     private static final Set<String> ALLOWED_EXT = Set.of(".jpg", ".jpeg", ".png", ".gif", ".webp");
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -51,15 +53,46 @@ public class Uploads {
 
     public String save(MultipartFile file) {
         assertImage(file);
-        String ext = extOf(file.getOriginalFilename());
-        String filename = System.currentTimeMillis() + "-" + randomHex(6) + ext;
-        Path target = dir.resolve(filename);
         try {
-            Files.write(target, file.getBytes());
+            return saveBytes(file.getBytes());
+        } catch (IOException e) {
+            throw new ApiException(500, "Не удалось прочитать файл");
+        }
+    }
+
+    /** Сохраняет уже проверенные байты изображения в обычное хранилище карточек. */
+    public String saveBytes(byte[] data) {
+        if (data == null || data.length == 0) throw new ApiException(400, "Файл не похож на изображение");
+        if (data.length > MAX_IMAGE_BYTES) throw new ApiException(400, "Файл слишком большой (максимум 10 МБ)");
+        String ext = imageExtension(data);
+        if (ext == null) throw new ApiException(400, "Файл не похож на изображение");
+        String filename = System.currentTimeMillis() + "-" + randomHex(6) + ext;
+        try {
+            Files.write(dir.resolve(filename), data);
         } catch (IOException e) {
             throw new ApiException(500, "Не удалось сохранить файл");
         }
         return filename;
+    }
+
+    /** Расширение по сигнатуре файла. null — это не jpeg, png, gif и не webp. */
+    public static String imageExtension(byte[] data) {
+        if (data == null) return null;
+        if (isAllowedImage(".jpg", data)) return ".jpg";
+        if (isAllowedImage(".png", data)) return ".png";
+        if (isAllowedImage(".gif", data)) return ".gif";
+        if (isAllowedImage(".webp", data)) return ".webp";
+        return null;
+    }
+
+    public static String contentType(String extension) {
+        return switch (extension) {
+            case ".jpg", ".jpeg" -> "image/jpeg";
+            case ".png" -> "image/png";
+            case ".gif" -> "image/gif";
+            case ".webp" -> "image/webp";
+            default -> throw new IllegalArgumentException("Неизвестное расширение изображения");
+        };
     }
 
     public void deleteFiles(List<String> filenames) {

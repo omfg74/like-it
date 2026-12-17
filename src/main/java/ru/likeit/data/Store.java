@@ -126,6 +126,13 @@ public class Store {
 
     // --- Регистрация: подтверждение через Telegram-бота ---
 
+    /** Активный пользователь с этой привязкой Telegram или null. */
+    public Map<String, Object> activeUserByTelegram(long telegramId) {
+        Long id = userIdByTelegram(telegramId);
+        if (id == null) return null;
+        return activeUserById(id);
+    }
+
     /** id пользователя, к которому уже привязан этот Telegram, или null. */
     public Long userIdByTelegram(long telegramId) {
         Map<String, Object> row = first(jdbc.queryForList(
@@ -144,6 +151,14 @@ public class Store {
     public boolean isFollowing(long followerId, long followeeId) {
         return !jdbc.queryForList(
                 "SELECT 1 FROM follows WHERE follower_id = ? AND followee_id = ?", followerId, followeeId).isEmpty();
+    }
+
+    public long createItem(long userId, String title, String comment, String link,
+                           String place, Double lat, Double lng, int isPublic) {
+        return insert("""
+                INSERT INTO items (user_id, title, comment, link, place, lat, lng, is_public)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """, userId, title, comment, link, place, lat, lng, isPublic);
     }
 
     /** INSERT с возвратом сгенерированного id. */
@@ -283,5 +298,81 @@ public class Store {
                 ORDER BY cnt DESC, t.name
                 LIMIT 100
                 """, userId);
+    }
+
+    // --- Черновики импорта ссылки из Telegram ---
+
+    /** Черновик ссылки. image == null, если фото нет. itemId == null, пока карточка не создана. */
+    public record LinkDraft(
+            long id,
+            long telegramId,
+            long userId,
+            String sourceUrl,
+            String title,
+            String comment,
+            byte[] image,
+            String imageExt,
+            long createdAt,
+            long expiresAt,
+            String status,
+            Long itemId) {
+    }
+
+    private static final String INSERT_LINK_DRAFT = """
+            INSERT INTO link_drafts
+                (telegram_id, user_id, source_url, title, comment, image, image_ext, created_at, expires_at, status)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open')
+            """;
+
+    private static final String SELECT_LINK_DRAFT = """
+            SELECT id, telegram_id, user_id, source_url, title, comment, image, image_ext,
+                   created_at, expires_at, status, item_id
+            FROM link_drafts
+            WHERE id = ?
+            """;
+
+    public long insertLinkDraft(long telegramId, long userId, String sourceUrl, String title, String comment,
+                                byte[] image, String imageExt, long createdAt, long expiresAt) {
+        return insert(INSERT_LINK_DRAFT, telegramId, userId, sourceUrl, title, comment, image, imageExt,
+                createdAt, expiresAt);
+    }
+
+    public LinkDraft linkDraft(long id) {
+        List<LinkDraft> rows = jdbc.query(SELECT_LINK_DRAFT, (rs, row) -> new LinkDraft(
+                rs.getLong("id"),
+                rs.getLong("telegram_id"),
+                rs.getLong("user_id"),
+                rs.getString("source_url"),
+                rs.getString("title"),
+                rs.getString("comment"),
+                rs.getBytes("image"),
+                rs.getString("image_ext"),
+                rs.getLong("created_at"),
+                rs.getLong("expires_at"),
+                rs.getString("status"),
+                rs.getObject("item_id") == null ? null : rs.getLong("item_id")), id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public int markLinkDraftSaved(long id, long itemId) {
+        return jdbc.update(
+                "UPDATE link_drafts SET status = 'saved', item_id = ? WHERE id = ? AND status = 'open'",
+                itemId, id);
+    }
+
+    public int markLinkDraftCancelled(long id) {
+        return jdbc.update(
+                "UPDATE link_drafts SET status = 'cancelled' WHERE id = ? AND status = 'open'", id);
+    }
+
+    public int deleteOpenLinkDraft(long id) {
+        return jdbc.update("DELETE FROM link_drafts WHERE id = ? AND status = 'open' AND item_id IS NULL", id);
+    }
+
+    /** Удаляет уже закрытые черновики старше указанного момента. Открытые не трогает. */
+    public void purgeFinishedLinkDrafts(long createdBeforeMillis) {
+        jdbc.update(
+                "DELETE FROM link_drafts WHERE status IN ('saved', 'cancelled') AND created_at < ?",
+                createdBeforeMillis);
     }
 }

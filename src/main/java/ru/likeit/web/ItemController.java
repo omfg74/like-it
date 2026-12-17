@@ -20,6 +20,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
+import ru.likeit.link.LinkPreviewService;
 
 /** Карточки «что понравилось», их фотографии и want-it. */
 @RestController
@@ -27,10 +28,12 @@ public class ItemController {
 
     private final Store store;
     private final Uploads uploads;
+    private final LinkPreviewService links;
 
-    public ItemController(Store store, Uploads uploads) {
+    public ItemController(Store store, Uploads uploads, LinkPreviewService links) {
         this.store = store;
         this.uploads = uploads;
+        this.links = links;
     }
 
     // --- Мои карточки ---
@@ -75,10 +78,7 @@ public class ItemController {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         long userId = ((Number) user.get("id")).longValue();
         Payload v = parsePayload(body);
-        long id = store.insert(
-                "INSERT INTO items (user_id, title, comment, link, place, lat, lng, is_public) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                userId, v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic());
+        long id = store.createItem(userId, v.title(), v.comment(), v.link(), v.place(), v.lat(), v.lng(), v.isPublic());
         attachTags(id, v.tags());
         return Map.of("item", store.itemDto(store.itemById(id), false, userId));
     }
@@ -159,6 +159,18 @@ public class ItemController {
             store.update("INSERT OR IGNORE INTO wants (user_id, item_id) VALUES (?, ?)", userId, id);
         }
         return Map.of("wanted", !wanted, "count", store.wantsCount(id));
+    }
+
+    /**
+     * Превью страницы для редактора. Карточку не создаёт и фото в хранилище не пишет:
+     * картинка возвращается байтами, браузер не ходит по внешнему адресу.
+     */
+    @PostMapping("/api/items/link-preview")
+    public Map<String, Object> linkPreview(HttpServletRequest request, @RequestBody Map<String, Object> body) {
+        if (AuthInterceptor.currentUser(request) == null) throw new ApiException(401, "Требуется вход");
+        String url = str(body.get("url"));
+        if (url.isBlank()) url = str(body.get("link"));
+        return links.preview(url).toMap();
     }
 
     // --- Фотографии ---

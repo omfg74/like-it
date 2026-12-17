@@ -1,5 +1,7 @@
 package ru.likeit;
 
+import java.time.Clock;
+
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -13,6 +15,11 @@ public class LikeItApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(LikeItApplication.class, args);
+    }
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
     }
 
     /** Стартовый администратор, если пользователей ещё нет. */

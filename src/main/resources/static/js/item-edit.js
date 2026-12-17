@@ -14,8 +14,44 @@ let visibleBlocks = { photo: false, link: false, geo: false }; // необяза
 let previewUrls = [];
 let visionStatus = null;
 let visionStatusError = null;
+let linkTimer = 0;
+let importSeq = 0;
+let importRequest = null;
+let titleEditedDuringImport = false;
+let commentEditedDuringImport = false;
+let importedPreview = null;
+let linkHint = '';
+let linkHintWarn = false;
+let persistedId = editItemId || '';
+let applyingPreview = false;
+let lastAppliedLink = '';
 
 const BLOCK_IDS = { photo: 'block-photo', link: 'block-link', geo: 'block-geo' };
+
+function keptSavedPhotos() {
+  return existingPhotos.filter((p) => !removedPhotoIds.includes(p.id)).length;
+}
+
+function clearImportedPreview() {
+  if (importedPreview && importedPreview.url) URL.revokeObjectURL(importedPreview.url);
+  importedPreview = null;
+}
+
+function fileFromPreview(image) {
+  const binary = atob(image.base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+  const type = image.content_type || 'application/octet-stream';
+  const ext = type.includes('png') ? 'png' : type.includes('gif') ? 'gif' : type.includes('webp') ? 'webp' : 'jpg';
+  return new File([bytes], 'link.' + ext, { type });
+}
+
+function renderLinkHint() {
+  const el = document.getElementById('link-import-hint');
+  if (!el) return;
+  el.textContent = linkHint;
+  el.classList.toggle('warn', linkHintWarn);
+}
 
 function photoKeys() {
   const keys = [];
@@ -52,6 +88,15 @@ function newFileCellHtml(entry) {
     </div>`;
 }
 
+function importedCellHtml() {
+  if (!importedPreview) return '';
+  return `
+    <div class="photo-cell" title="Фото со страницы">
+      <img src="${escapeHtml(importedPreview.url)}" alt="">
+      <button type="button" class="photo-del" data-imported="1" title="Убрать">✕</button>
+    </div>`;
+}
+
 function renderPhotos() {
   const host = document.getElementById('photo-grid');
   if (!host) return;
@@ -61,6 +106,7 @@ function renderPhotos() {
   const cells = [
     ...existingPhotos.filter((p) => !removedPhotoIds.includes(p.id)).map(photoCellHtml),
     ...newFiles.map(newFileCellHtml),
+    importedCellHtml(),
   ].join('');
   host.innerHTML = cells || '';
   host.querySelectorAll('[data-id]').forEach((btn) => {
@@ -77,8 +123,17 @@ function renderPhotos() {
       renderPhotos();
     });
   });
+  host.querySelectorAll('[data-imported]').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      clearImportedPreview();
+      renderPhotos();
+      syncBlocks();
+    });
+  });
   host.querySelectorAll('.photo-cell').forEach((cell) => {
     cell.addEventListener('click', () => {
+      if (!cell.dataset.key) return;
       selectedKey = cell.dataset.key;
       renderPhotos();
     });
@@ -149,7 +204,7 @@ function syncBlocks() {
   }
   // «Убрать» у фото доступно, только пока нет фотографий
   const photoRemove = document.querySelector('[data-hide="photo"]');
-  if (photoRemove) photoRemove.hidden = existingPhotos.length > 0 || newFiles.length > 0;
+  if (photoRemove) photoRemove.hidden = existingPhotos.length > 0 || newFiles.length > 0 || !!importedPreview;
   const menu = document.getElementById('add-menu');
   if (menu) {
     menu.querySelectorAll('[data-add]').forEach((b) => { b.hidden = visibleBlocks[b.dataset.add]; });
@@ -173,9 +228,16 @@ function hideBlock(key) {
   if (key === 'photo') {
     newFiles = [];
     selectedKey = '';
+    clearImportedPreview();
     renderPhotos();
   } else if (key === 'link') {
     document.getElementById('f-link').value = '';
+    importSeq += 1;
+    importRequest = null;
+    clearImportedPreview();
+    linkHint = '';
+    linkHintWarn = false;
+    renderLinkHint();
   } else if (key === 'geo') {
     document.getElementById('f-place').value = '';
     document.getElementById('f-lat').value = '';
@@ -400,6 +462,7 @@ function renderForm(item) {
         <label class="field" style="margin-bottom:0">
           <input type="url" id="f-link" placeholder="https://…">
         </label>
+        <p class="hint" id="link-import-hint"></p>
       </div>
       <div id="block-geo" hidden>
         <div class="field-label block-head"><span>Геолокация</span>
@@ -447,14 +510,22 @@ function renderForm(item) {
   });
 
   document.getElementById('f-photos').addEventListener('change', (e) => {
+    let added = false;
     for (const f of e.target.files) {
       if (newFiles.length + existingPhotos.length - removedPhotoIds.length >= 10) break;
       newFiles.push({ key: newFileSeq, file: f });
       newFileSeq += 1;
+      added = true;
     }
     e.target.value = '';
+    if (added) {
+      importSeq += 1;
+      importRequest = null;
+      clearImportedPreview();
+    }
     renderPhotos();
   });
+  bindLinkImport();
   document.getElementById('recognize').addEventListener('click', recognize);
 
   const tagInput = document.getElementById('f-tag');
@@ -499,6 +570,133 @@ function renderForm(item) {
   }
 }
 
+function bindLinkImport() {
+  const input = document.getElementById('f-link');
+  const title = document.getElementById('f-title');
+  const comment = document.getElementById('f-comment');
+  if (!input || !title || !comment) return;
+  let pasteAt = 0;
+  title.addEventListener('input', () => {
+    if (applyingPreview || !importRequest) return;
+    titleEditedDuringImport = true;
+  });
+  comment.addEventListener('input', () => {
+    if (applyingPreview || !importRequest) return;
+    commentEditedDuringImport = true;
+  });
+  input.addEventListener('paste', () => {
+    pasteAt = Date.now();
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(() => startLinkImport('paste'), 0);
+  });
+  input.addEventListener('change', () => {
+    clearTimeout(linkTimer);
+    startLinkImport('change');
+  });
+  input.addEventListener('input', () => {
+    if (Date.now() - pasteAt < 50) return;
+    clearTimeout(linkTimer);
+    linkTimer = setTimeout(() => startLinkImport('input'), 500);
+  });
+}
+
+function startLinkImport(trigger) {
+  const input = document.getElementById('f-link');
+  if (!input) return;
+  const link = input.value.trim();
+  const fetchIt = LinkImport.shouldFetch({
+    reason: 'edit',
+    link,
+    keptSavedPhotos: keptSavedPhotos(),
+    userPhotos: newFiles.length,
+  });
+  if (importedPreview && importedPreview.link !== link) clearImportedPreview();
+  if (!fetchIt) {
+    importSeq += 1;
+    importRequest = null;
+    if (keptSavedPhotos() > 0 || newFiles.length > 0) {
+      linkHint = '';
+      linkHintWarn = false;
+    }
+    renderPhotos();
+    renderLinkHint();
+    return;
+  }
+  if (importRequest && importRequest.link === link) return;
+  if (trigger !== 'paste' && lastAppliedLink === link && !linkHintWarn) return;
+  const id = importSeq + 1;
+  importSeq = id;
+  importRequest = { id, link };
+  titleEditedDuringImport = false;
+  commentEditedDuringImport = false;
+  linkHint = 'Смотрю страницу…';
+  linkHintWarn = false;
+  renderLinkHint();
+  api('/api/items/link-preview', { method: 'POST', body: { url: link } })
+    .then((data) => applyLinkResponse(id, data))
+    .catch((e) => applyLinkResponse(id, {
+      fetched: false,
+      url: link,
+      error: e.message || 'Сервер не сообщил причину',
+    }));
+}
+
+function applyLinkResponse(requestId, data) {
+  const form = {
+    requestId: importRequest ? importRequest.id : null,
+    link: document.getElementById('f-link').value.trim(),
+    title: document.getElementById('f-title').value,
+    comment: document.getElementById('f-comment').value,
+    titleEdited: titleEditedDuringImport,
+    commentEdited: commentEditedDuringImport,
+    keptSavedPhotos: keptSavedPhotos(),
+    userPhotos: newFiles.length,
+    error: linkHintWarn ? linkHint : '',
+    showImage: !!importedPreview,
+    imageError: '',
+  };
+  const response = {
+    responseId: requestId,
+    responseLink: data.url,
+    fetched: data.fetched === true,
+    error: data.fetched === false
+      ? (typeof data.error === 'string' && data.error.trim() ? data.error.trim() : 'Сервер не сообщил причину')
+      : '',
+    previewTitle: typeof data.title === 'string' ? data.title : '',
+    previewDescription: typeof data.description === 'string' ? data.description : '',
+    hasImage: !!(data.image && data.image.base64),
+    imageError: typeof data.image_error === 'string' ? data.image_error : '',
+  };
+  const next = LinkImport.formAfter(form, response);
+  if (!next.applied) return;
+  importRequest = null;
+  applyingPreview = true;
+  document.getElementById('f-title').value = next.title;
+  document.getElementById('f-comment').value = next.comment;
+  applyingPreview = false;
+  clearImportedPreview();
+  if (next.showImage) {
+    const file = fileFromPreview(data.image);
+    importedPreview = { link: data.url, file, url: URL.createObjectURL(file) };
+    visibleBlocks.photo = true;
+  }
+  if (data.fetched === true) lastAppliedLink = data.url;
+  if (!data.fetched) {
+    linkHint = next.error;
+    linkHintWarn = true;
+  } else if (!next.title.trim() && !next.comment.trim() && !next.showImage) {
+    linkHint = 'Страница открылась, но название, описание и фото на ней не найдены. Сохранить можно вручную.';
+    linkHintWarn = false;
+  } else {
+    linkHint = 'Подставил то, что нашлось на странице. Сохранение — кнопкой «Сохранить».';
+    if (next.imageError) linkHint += ' ' + next.imageError;
+    linkHintWarn = !!next.imageError;
+  }
+  renderPhotos();
+  renderLinkHint();
+  syncBlocks();
+}
+
 function errBox() {
   return document.getElementById('error');
 }
@@ -507,17 +705,32 @@ async function save() {
   const err = errBox();
   clearFormError(err);
   const btn = document.getElementById('save');
+  const plan = LinkImport.savePlan({ persistedId });
+  if (plan.blocked) return;
   btn.disabled = true;
   try {
-    let id = editItemId;
-    if (!editItemId) {
+    let id = plan.itemId;
+    if (plan.method === 'create') {
       const data = await api('/api/items', { method: 'POST', body: collectForm() });
       id = data.item.id;
+      persistedId = String(id);
+      if (!editItemId) history.replaceState(null, '', `/item-edit.html?id=${id}`);
     } else {
-      await api(`/api/items/${editItemId}`, { method: 'PUT', body: collectForm() });
+      await api(`/api/items/${id}`, { method: 'PUT', body: collectForm() });
     }
     await deleteRemovedPhotos(id);
     await uploadQueuedPhotos(id);
+    const fresh = await api(`/api/items/${id}`);
+    if (LinkImport.shouldAttachAfterRefresh({
+      importedLink: importedPreview ? importedPreview.link : '',
+      formLink: document.getElementById('f-link').value.trim(),
+      keptSavedPhotos: keptSavedPhotos(),
+      userPhotos: newFiles.length,
+    }, fresh.item)) {
+      const fd = new FormData();
+      fd.append('photos', importedPreview.file, importedPreview.file.name || 'link.jpg');
+      await api(`/api/items/${id}/photos`, { method: 'POST', body: fd });
+    }
     // Новая карточка — возвращаемся на страницу «Мне нравится», редактирование — на просмотр карточки
     window.location.href = editItemId ? `/item.html?id=${id}` : '/app.html';
   } catch (e) {
