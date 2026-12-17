@@ -87,8 +87,8 @@ docker compose up -d --build  # http://localhost:3000
 На сервере установлен Dockge, он читает стеки из `/opt/stacks`:
 
 ```bash
-rsync -a --exclude node_modules --exclude /data --exclude .git --exclude .env --exclude docker-compose.override.yml --exclude target ./ root@192.168.1.137:/opt/stacks/like-it/
-ssh root@192.168.1.137 'cd /opt/stacks/like-it && docker compose up -d --build'
+rsync -a --exclude node_modules --exclude /data --exclude .git --exclude .env --exclude docker-compose.override.yml --exclude target ./ omfg@192.168.1.137:/opt/stacks/like-it/
+ssh omfg@192.168.1.137 'cd /opt/stacks/like-it && docker compose up -d --build'
 ```
 
 После этого приложение доступно на `http://192.168.1.137:3000`, а стек виден в Dockge.
