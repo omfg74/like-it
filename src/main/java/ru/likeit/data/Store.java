@@ -60,6 +60,16 @@ public class Store {
             jdbc.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
             log.info("Добавлена колонка users.token_version");
         }
+        ensureVisionSettings();
+    }
+
+    /** Одна строка настроек. CREATE TABLE в schema.sql покрывает и уже существующие базы. */
+    private void ensureVisionSettings() {
+        jdbc.update("""
+                INSERT INTO vision_settings (id, enabled, base_url, model)
+                VALUES (1, 0, '', '')
+                ON CONFLICT(id) DO NOTHING
+                """);
     }
 
     public void seedAdminIfEmpty(PasswordHasher hasher) {
@@ -245,6 +255,20 @@ public class Store {
 
     public void detachAllTags(long itemId) {
         jdbc.update("DELETE FROM item_tags WHERE item_id = ?", itemId);
+    }
+
+    public Map<String, Object> visionSettings() {
+        Map<String, Object> row = first(jdbc.queryForList(
+                "SELECT enabled, base_url, model FROM vision_settings WHERE id = 1"));
+        if (row == null) throw new IllegalStateException("В базе нет настроек распознавания");
+        return row;
+    }
+
+    public void saveVisionSettings(boolean enabled, String baseUrl, String model) {
+        int updated = jdbc.update(
+                "UPDATE vision_settings SET enabled = ?, base_url = ?, model = ? WHERE id = 1",
+                enabled ? 1 : 0, baseUrl, model);
+        if (updated != 1) throw new IllegalStateException("Не удалось сохранить настройки распознавания");
     }
 
     /** Теги пользователя с количеством карточек — для чипсов и подсказок. */

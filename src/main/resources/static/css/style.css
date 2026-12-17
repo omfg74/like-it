@@ -214,7 +214,8 @@ label.field > span, .field-label {
 /* ---------- Фото в карточке ---------- */
 .photo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 10px; margin: 8px 0 10px; }
 .photo-grid:empty { display: none; }
-.photo-cell { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #f3ede1; }
+.photo-cell { position: relative; aspect-ratio: 1; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #f3ede1; cursor: pointer; }
+.photo-cell.picked { box-shadow: inset 0 0 0 3px var(--accent); }
 .photo-cell img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .photo-del {
   position: absolute; top: 6px; right: 6px;
@@ -310,7 +311,19 @@ label.field > span, .field-label {
 /* ---------- Просмотр карточки ---------- */
 .view-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .view-head h2 { margin: 0; }
+.view-actions { display: flex; gap: 8px; flex: none; align-items: center; }
 .edit-btn { flex: none; }
+.vision-box { margin: 0 0 16px; }
+.vision-reason { color: var(--muted); font-size: 13px; }
+.vision-suggest {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px;
+  margin-top: 10px;
+  background: var(--bg);
+}
+.vision-suggest p { margin: 0 0 8px; }
+.vision-suggest p:last-child { margin-bottom: 0; }
 .view-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; margin-bottom: 18px; }
 .view-photos img { width: 100%; border-radius: 12px; border: 1px solid var(--line); display: block; cursor: zoom-in; }
 

@@ -23,6 +23,13 @@ app:
   telegram:
     # Токен бота из @BotFather. Пусто — регистрация и подтверждение аккаунтов недоступны
     bot-token: ${TELEGRAM_BOT_TOKEN:}
+  vision:
+    # Необязательный ключ. Уходит только на origin из api-origin и только заголовком Authorization.
+    api-key: ${VISION_API_KEY:}
+    api-origin: ${VISION_API_ORIGIN:}
+    request-timeout: 20s
+    success-ttl: 5m
+    failure-ttl: 30s
 
 logging:
   level:

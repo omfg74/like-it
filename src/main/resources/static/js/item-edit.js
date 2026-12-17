@@ -5,49 +5,85 @@
 const editItemId = qs('id');
 let existingPhotos = [];   // [{id, url}] уже сохранённые фото
 const removedPhotoIds = []; // id фото, помеченных к удалению
-let newFiles = [];          // File[] ещё не загруженные
+let newFiles = [];          // [{key, file}] ещё не загруженные
+let newFileSeq = 1;
+let selectedKey = '';       // e:<id> или n:<key> — фото для распознавания
 let itemTags = [];          // теги карточки
 let myTagNames = [];        // подсказки: теги пользователя
 let visibleBlocks = { photo: false, link: false, geo: false }; // необязательные блоки формы
+let previewUrls = [];
+let visionStatus = null;
+let visionStatusError = null;
 
 const BLOCK_IDS = { photo: 'block-photo', link: 'block-link', geo: 'block-geo' };
 
+function photoKeys() {
+  const keys = [];
+  for (const p of existingPhotos) {
+    if (!removedPhotoIds.includes(p.id)) keys.push('e:' + p.id);
+  }
+  for (const file of newFiles) keys.push('n:' + file.key);
+  return keys;
+}
+
+function syncSelection() {
+  const keys = photoKeys();
+  if (keys.length === 1) selectedKey = keys[0];
+  else if (!keys.includes(selectedKey)) selectedKey = '';
+}
+
 function photoCellHtml(p) {
+  const key = 'e:' + p.id;
   return `
-    <div class="photo-cell">
+    <div class="photo-cell${selectedKey === key ? ' picked' : ''}" data-key="${key}" title="Выбрать для распознавания">
       <img src="${escapeHtml(p.url)}" alt="">
       <button type="button" class="photo-del" data-id="${p.id}" title="Удалить фото">✕</button>
     </div>`;
 }
 
-function newFileCellHtml(file, idx) {
+function newFileCellHtml(entry) {
+  const key = 'n:' + entry.key;
+  const url = URL.createObjectURL(entry.file);
+  previewUrls.push(url);
   return `
-    <div class="photo-cell">
-      <img src="${URL.createObjectURL(file)}" alt="">
-      <button type="button" class="photo-del" data-new="${idx}" title="Убрать">✕</button>
+    <div class="photo-cell${selectedKey === key ? ' picked' : ''}" data-key="${key}" title="Выбрать для распознавания">
+      <img src="${url}" alt="">
+      <button type="button" class="photo-del" data-new="${entry.key}" title="Убрать">✕</button>
     </div>`;
 }
 
 function renderPhotos() {
   const host = document.getElementById('photo-grid');
   if (!host) return;
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = [];
+  syncSelection();
   const cells = [
     ...existingPhotos.filter((p) => !removedPhotoIds.includes(p.id)).map(photoCellHtml),
-    ...newFiles.map((f, i) => newFileCellHtml(f, i)),
+    ...newFiles.map(newFileCellHtml),
   ].join('');
   host.innerHTML = cells || '';
   host.querySelectorAll('[data-id]').forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
       removedPhotoIds.push(Number(btn.dataset.id));
       renderPhotos();
     });
   });
   host.querySelectorAll('[data-new]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      newFiles.splice(Number(btn.dataset.new), 1);
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      newFiles = newFiles.filter((file) => String(file.key) !== btn.dataset.new);
       renderPhotos();
     });
   });
+  host.querySelectorAll('.photo-cell').forEach((cell) => {
+    cell.addEventListener('click', () => {
+      selectedKey = cell.dataset.key;
+      renderPhotos();
+    });
+  });
+  renderVisionControl();
 }
 
 /* ---------- Теги ---------- */
@@ -136,6 +172,7 @@ function hideBlock(key) {
   visibleBlocks[key] = false;
   if (key === 'photo') {
     newFiles = [];
+    selectedKey = '';
     renderPhotos();
   } else if (key === 'link') {
     document.getElementById('f-link').value = '';
@@ -167,8 +204,142 @@ function collectForm() {
 async function uploadQueuedPhotos(id) {
   if (!newFiles.length) return;
   const fd = new FormData();
-  for (const f of newFiles) fd.append('photos', f);
+  for (const entry of newFiles) fd.append('photos', entry.file);
   await api(`/api/items/${id}/photos`, { method: 'POST', body: fd });
+}
+
+/** Кнопка активна только после подтверждения сервером, что модель принимает изображения. */
+function visionButtonState(status, statusError, keys, selected) {
+  if (statusError) {
+    return { disabled: true, reason: 'Не удалось получить статус распознавания' };
+  }
+  if (!status) {
+    return { disabled: true, reason: 'Проверяем доступность модели' };
+  }
+  if (status.available !== true) {
+    if (typeof status.reason !== 'string' || !status.reason.trim()) {
+      return { disabled: true, reason: 'Не удалось получить статус распознавания' };
+    }
+    return { disabled: true, reason: status.reason.trim() };
+  }
+  if (!keys.length) return { disabled: true, reason: 'Добавьте фото этикетки' };
+  if (!selected || !keys.includes(selected)) {
+    return { disabled: true, reason: 'Выберите фото для распознавания' };
+  }
+  return { disabled: false, reason: '' };
+}
+
+function renderVisionControl() {
+  const btn = document.getElementById('recognize');
+  const reason = document.getElementById('vision-reason');
+  const notice = document.getElementById('vision-notice');
+  if (!btn || !reason || !notice) return;
+  const state = visionButtonState(visionStatus, visionStatusError, photoKeys(), selectedKey);
+  btn.disabled = state.disabled;
+  reason.textContent = state.reason;
+  if (visionStatus && visionStatus.available === true && visionStatus.service) {
+    notice.textContent = 'Выбранное фото будет отправлено на ' + visionStatus.service
+      + '. Распознавание ничего не записывает в карточку.';
+  } else {
+    notice.textContent = '';
+  }
+}
+
+async function loadVisionStatus() {
+  try {
+    const status = await api('/api/vision/status');
+    if (typeof status.available !== 'boolean' || typeof status.reason !== 'string') {
+      throw new Error('Сервер не сообщил, доступна ли модель');
+    }
+    visionStatus = status;
+    visionStatusError = null;
+  } catch (e) {
+    visionStatus = null;
+    visionStatusError = e.message || 'Не удалось получить статус распознавания';
+  }
+  renderVisionControl();
+}
+
+function addSuggestedTags(tags) {
+  let skipped = 0;
+  for (const raw of tags) {
+    const tag = normalizeTag(raw);
+    if (!tag || itemTags.includes(tag)) continue;
+    if (itemTags.length >= 10) {
+      skipped += 1;
+      continue;
+    }
+    itemTags.push(tag);
+  }
+  renderTags();
+  return skipped;
+}
+
+function showSuggestion(data) {
+  const host = document.getElementById('vision-suggest');
+  if (!host) return;
+  if (typeof data.title !== 'string' || !Array.isArray(data.tags) || typeof data.readable !== 'boolean') {
+    showFormError(errBox(), 'Модель вернула некорректный ответ');
+    return;
+  }
+  host.hidden = false;
+  if (!data.readable) {
+    host.innerHTML = '<p>Не удалось разобрать надписи на этикетке. Название и теги не изменены.</p>';
+    return;
+  }
+  const current = document.getElementById('f-title').value.trim();
+  const titleButton = data.title
+    ? `<button type="button" class="btn small" id="apply-title">${current ? 'Заменить название' : 'Подставить название'}</button>`
+    : '<p>Название на этикетке не разобрано.</p>';
+  const tagsButton = data.tags.length
+    ? `<p>Теги: ${data.tags.map((tag) => escapeHtml(tag)).join(', ')}</p>
+       <button type="button" class="btn small" id="apply-tags">Добавить теги</button>`
+    : '';
+  host.innerHTML = `
+    <p><b>Предложение</b></p>
+    ${data.title ? `<p>Название: ${escapeHtml(data.title)}</p>${titleButton}` : titleButton}
+    ${tagsButton}`;
+  document.getElementById('apply-title')?.addEventListener('click', () => {
+    document.getElementById('f-title').value = data.title;
+  });
+  document.getElementById('apply-tags')?.addEventListener('click', () => {
+    const skipped = addSuggestedTags(data.tags);
+    const btn = document.getElementById('apply-tags');
+    if (btn) btn.textContent = skipped
+      ? 'Добавлены не все теги: в карточке не больше 10'
+      : 'Теги добавлены';
+  });
+}
+
+async function recognize() {
+  const btn = document.getElementById('recognize');
+  if (!btn || btn.disabled) return;
+  const err = errBox();
+  clearFormError(err);
+  const state = visionButtonState(visionStatus, visionStatusError, photoKeys(), selectedKey);
+  if (state.disabled) return;
+  btn.disabled = true;
+  document.getElementById('vision-reason').textContent = 'Распознаём этикетку…';
+  try {
+    let data;
+    if (selectedKey.startsWith('n:')) {
+      const entry = newFiles.find((file) => 'n:' + file.key === selectedKey);
+      if (!entry) throw new Error('Выберите фото для распознавания');
+      const fd = new FormData();
+      fd.append('photo', entry.file, entry.file.name || 'label.jpg');
+      data = await api('/api/items/recognize', { method: 'POST', body: fd });
+    } else if (selectedKey.startsWith('e:') && editItemId) {
+      data = await api(`/api/items/${editItemId}/photos/${selectedKey.slice(2)}/recognize`, { method: 'POST' });
+    } else {
+      throw new Error('Выберите фото для распознавания');
+    }
+    showSuggestion(data);
+  } catch (e) {
+    showFormError(err, e.message);
+    await loadVisionStatus();
+    return;
+  }
+  renderVisionControl();
 }
 
 async function deleteRemovedPhotos(id) {
@@ -194,6 +365,15 @@ function renderForm(item) {
       <label class="field"><span>Комментарий</span>
         <textarea id="f-comment" placeholder="Чем понравилось, с чем сочетать, сколько стоил…"></textarea>
       </label>
+      <div class="vision-box" id="vision-box">
+        <div class="field-label">Этикетка на фото</div>
+        <div class="form-actions" style="margin-top:0">
+          <button type="button" class="btn secondary" id="recognize" disabled>Распознать</button>
+          <span class="vision-reason" id="vision-reason">Проверяем доступность модели</span>
+        </div>
+        <p class="hint" id="vision-notice"></p>
+        <div class="vision-suggest" id="vision-suggest" hidden></div>
+      </div>
       <div class="add-row">
         <button type="button" class="btn plus" id="add-btn" title="Добавить фото, ссылку или геолокацию">＋</button>
         <span class="hint" style="margin:0">Фото, ссылка и геолокация — необязательно, добавьте по кнопке</span>
@@ -244,6 +424,7 @@ function renderForm(item) {
     </div>`;
 
   if (item) fillForm(item);
+  if (qs('recognize') === '1') visibleBlocks.photo = true;
   syncBlocks();
   renderPhotos();
   renderTags();
@@ -268,11 +449,13 @@ function renderForm(item) {
   document.getElementById('f-photos').addEventListener('change', (e) => {
     for (const f of e.target.files) {
       if (newFiles.length + existingPhotos.length - removedPhotoIds.length >= 10) break;
-      newFiles.push(f);
+      newFiles.push({ key: newFileSeq, file: f });
+      newFileSeq += 1;
     }
     e.target.value = '';
     renderPhotos();
   });
+  document.getElementById('recognize').addEventListener('click', recognize);
 
   const tagInput = document.getElementById('f-tag');
   tagInput.addEventListener('keydown', (e) => {
@@ -303,6 +486,8 @@ function renderForm(item) {
   });
 
   document.getElementById('save').addEventListener('click', save);
+  if (qs('recognize') === '1') document.getElementById('vision-box')?.scrollIntoView({ block: 'center' });
+  loadVisionStatus();
 
   const del = document.getElementById('del');
   if (del) {

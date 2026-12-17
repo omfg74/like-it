@@ -27,8 +27,26 @@
     </div>
 
     <div class="page-title" style="margin-top:28px">
-      <h1 style="font-size:20px">Пользователи</h1>
-      <span class="spacer"></span>
+      <h1 style="font-size:20px">Распознавание этикеток</h1>
+    </div>
+    <p class="invites-hint">Фото этикетки уходит на указанный OpenAI-совместимый сервер (облако или локальный). Ключ задаётся в .env и в браузер не попадает. Пока сервер не подтвердил, что модель принимает изображения, кнопка «Распознать» в карточке выключена.</p>
+    <div class="error-box" id="vision-error"></div>
+    <div class="form-card" style="max-width:none">
+      <label class="switch" style="margin-bottom:16px">
+        <input type="checkbox" id="v-enabled"> Включено
+      </label>
+      <label class="field"><span>Базовый URL API</span>
+        <input type="url" id="v-url" placeholder="http://127.0.0.1:11434/v1" autocomplete="off">
+      </label>
+      <label class="field"><span>ID vision-модели</span>
+        <input type="text" id="v-model" placeholder="qwen2.5vl" autocomplete="off">
+      </label>
+      <p class="hint" id="v-key"></p>
+      <div class="form-actions">
+        <button type="button" class="btn" id="v-save">Сохранить</button>
+        <button type="button" class="btn secondary" id="v-check">Проверить подключение</button>
+      </div>
+      <p class="hint" id="v-check-result"></p>
     </div>
   </main>
 

@@ -90,7 +90,45 @@ async function removeUser(id, name) {
   }
 }
 
-/* --- Инвайт-коды --- */
+/* --- Распознавание этикеток --- */
+
+function visionKeyText(settings) {
+  if (!settings.key_configured) return 'Ключ в .env не задан. Запрос уйдёт без него.';
+  if (settings.key_applies) return 'Ключ задан и отправится только на origin этого URL.';
+  return 'Ключ задан, но на этот URL не отправляется: origin не совпадает с VISION_API_ORIGIN.';
+}
+
+function fillVision(settings) {
+  document.getElementById('v-enabled').checked = settings.enabled;
+  document.getElementById('v-url').value = settings.base_url;
+  document.getElementById('v-model').value = settings.model;
+  document.getElementById('v-key').textContent = visionKeyText(settings);
+}
+
+async function loadVision() {
+  const settings = await api('/api/admin/vision');
+  if (typeof settings.enabled !== 'boolean'
+      || typeof settings.base_url !== 'string'
+      || typeof settings.model !== 'string') {
+    throw new Error('Сервер вернул настройки распознавания без обязательных полей');
+  }
+  fillVision(settings);
+}
+
+async function saveVision() {
+  const err = document.getElementById('vision-error');
+  clearFormError(err);
+  const settings = await api('/api/admin/vision', {
+    method: 'PUT',
+    body: {
+      enabled: document.getElementById('v-enabled').checked,
+      base_url: document.getElementById('v-url').value,
+      model: document.getElementById('v-model').value,
+    },
+  });
+  fillVision(settings);
+  return settings;
+}
 
 (async () => {
   const me = await requireAuth();
@@ -102,5 +140,38 @@ async function removeUser(id, name) {
     saveUser();
   });
   document.getElementById('d-cancel').addEventListener('click', () => document.getElementById('dlg').close());
+  document.getElementById('v-save').addEventListener('click', async () => {
+    try {
+      await saveVision();
+      document.getElementById('v-check-result').textContent = 'Настройки сохранены. Доступность модели нужно проверить заново.';
+    } catch (e) {
+      showFormError(document.getElementById('vision-error'), e.message);
+    }
+  });
+  document.getElementById('v-check').addEventListener('click', async () => {
+    const err = document.getElementById('vision-error');
+    const result = document.getElementById('v-check-result');
+    clearFormError(err);
+    result.textContent = 'Проверяем, принимает ли модель изображение…';
+    try {
+      await saveVision();
+      const status = await api('/api/admin/vision/check', { method: 'POST' });
+      if (status.available === true) {
+        result.textContent = 'Модель доступна. Кнопку «Распознать» можно нажимать.';
+      } else if (typeof status.reason === 'string' && status.reason) {
+        result.textContent = status.reason;
+      } else {
+        throw new Error('Сервер не сообщил, доступна ли модель');
+      }
+    } catch (e) {
+      result.textContent = '';
+      showFormError(err, e.message);
+    }
+  });
   await loadUsers();
+  try {
+    await loadVision();
+  } catch (e) {
+    showFormError(document.getElementById('vision-error'), e.message);
+  }
 })();

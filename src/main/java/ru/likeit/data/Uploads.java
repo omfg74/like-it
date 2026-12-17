@@ -66,6 +66,18 @@ public class Uploads {
         for (String name : filenames) deleteFile(name);
     }
 
+    public byte[] read(String filename) {
+        if (!isSafeName(filename)) throw new ApiException(404, "Фото не найдено");
+        Path target = dir.resolve(filename).normalize();
+        if (!target.startsWith(dir)) throw new ApiException(404, "Фото не найдено");
+        if (!Files.isRegularFile(target)) throw new ApiException(404, "Фото не найдено");
+        try {
+            return Files.readAllBytes(target);
+        } catch (IOException e) {
+            throw new ApiException(500, "Не удалось прочитать фото");
+        }
+    }
+
     public void deleteFile(String filename) {
         if (!isSafeName(filename)) return;
         try {

@@ -84,7 +84,10 @@ function renderView(item, isOwner) {
     <div class="form-card">
       <div class="view-head">
         <h2>${escapeHtml(item.title)}</h2>
-        ${isOwner ? `<a class="btn small secondary edit-btn" href="/item-edit.html?id=${item.id}" title="Редактировать">✏️</a>` : ''}
+        ${isOwner ? `<span class="view-actions">
+          <a class="btn small secondary" href="/item-edit.html?id=${item.id}&recognize=1">Распознать</a>
+          <a class="btn small secondary edit-btn" href="/item-edit.html?id=${item.id}" title="Редактировать">✏️</a>
+        </span>` : ''}
       </div>
       ${photos.length ? `<div class="view-photos">${photos.map((p, i) =>
         `<img src="${escapeHtml(p.url)}" alt="" loading="lazy" data-photo-idx="${i}" title="Открыть на весь экран">`).join('')}</div>` : ''}

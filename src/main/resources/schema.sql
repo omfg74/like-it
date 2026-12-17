@@ -69,3 +69,11 @@ CREATE TABLE IF NOT EXISTS wants (
 );
 
 CREATE INDEX IF NOT EXISTS idx_wants_item ON wants(item_id);
+
+-- Настройки распознавания этикеток. Ключ API здесь не хранится — только в окружении.
+CREATE TABLE IF NOT EXISTS vision_settings (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  enabled INTEGER NOT NULL DEFAULT 0,
+  base_url TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT ''
+);

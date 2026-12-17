@@ -8,5 +8,7 @@ services:
     environment:
       - JWT_SECRET=${JWT_SECRET:?JWT_SECRET обязателен, см. .env}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - VISION_API_KEY=${VISION_API_KEY:-}
+      - VISION_API_ORIGIN=${VISION_API_ORIGIN:-}
     volumes:
       - ./data:/app/data
