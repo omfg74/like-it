@@ -103,7 +103,9 @@ public class AdminController {
         store.update("UPDATE users SET display_name = ?, role = ?, is_active = ? WHERE id = ?",
                 displayName, role, active ? 1 : 0, id);
         if (!password.isEmpty()) {
-            store.update("UPDATE users SET password_hash = ? WHERE id = ?", hasher.hash(password), id);
+            store.update(
+                    "UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?",
+                    hasher.hash(password), id);
         }
         return Map.of("user", store.userDto(store.userById(id)));
     }

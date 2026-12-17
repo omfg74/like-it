@@ -13,6 +13,7 @@ import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
 import org.springframework.stereotype.Component;
 
+import ru.likeit.web.HttpLinks;
 import ru.likeit.web.PasswordHasher;
 
 /** Доступ к данным: пользователи, карточки, фото, подписки, want-it. */
@@ -54,6 +55,10 @@ public class Store {
         if (!columns.contains("confirm_code_expires")) {
             jdbc.execute("ALTER TABLE users ADD COLUMN confirm_code_expires TEXT");
             log.info("Добавлена колонка users.confirm_code_expires");
+        }
+        if (!columns.contains("token_version")) {
+            jdbc.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
+            log.info("Добавлена колонка users.token_version");
         }
     }
 
@@ -167,6 +172,12 @@ public class Store {
         return out;
     }
 
+    public int photoCount(long itemId) {
+        Long count = jdbc.queryForObject("SELECT COUNT(*) FROM photos WHERE item_id = ?", Long.class, itemId);
+        if (count == null) throw new IllegalStateException("База не вернула число фото");
+        return Math.toIntExact(count);
+    }
+
     public List<Map<String, Object>> photosDto(long itemId) {
         return jdbc.queryForList("SELECT id, filename FROM photos WHERE item_id = ? ORDER BY id", itemId).stream()
                 .map(p -> Map.<String, Object>of("id", p.get("id"), "url", "/uploads/" + p.get("filename")))
@@ -186,7 +197,7 @@ public class Store {
         out.put("title", item.get("title"));
         out.put("tags", tagNamesFor(id));
         out.put("comment", item.get("comment"));
-        out.put("link", item.get("link"));
+        out.put("link", HttpLinks.publicUrl(item.get("link") == null ? "" : String.valueOf(item.get("link"))));
         out.put("place", item.get("place"));
         out.put("lat", item.get("lat"));
         out.put("lng", item.get("lng"));

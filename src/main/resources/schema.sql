@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS users (
   telegram_username TEXT NOT NULL DEFAULT '',
   confirm_code TEXT,
   confirm_code_expires TEXT,
+  token_version INTEGER NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 

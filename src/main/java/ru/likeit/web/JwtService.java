@@ -35,26 +35,39 @@ public class JwtService {
         this.key = Keys.hmacShaKeyFor(bytes);
     }
 
-    public String sign(long userId, String username) {
+    /** tokenVersion пишется в claim ver и сверяется с users.token_version. */
+    public String sign(long userId, String username, int tokenVersion) {
         Date now = new Date();
         return Jwts.builder()
                 .subject(String.valueOf(userId))
                 .claim("username", username)
+                .claim("ver", tokenVersion)
                 .issuedAt(now)
                 .expiration(new Date(now.getTime() + TTL_MS))
                 .signWith(key)
                 .compact();
     }
 
-    /** userId из токена или null, если токен отсутствует/невалиден. */
-    public Long parseUserId(String token) {
+    /**
+     * Сессия из токена или null, если токен отсутствует/невалиден.
+     * tokenVersion == null — cookie, выданная до появления ver. Такие cookie
+     * ещё действительны, пока пароль не меняли (версия в базе равна 0).
+     */
+    public Session parseSession(String token) {
         if (token == null || token.isBlank()) return null;
         try {
-            String subject = Jwts.parser().verifyWith(key).build()
-                    .parseSignedClaims(token).getPayload().getSubject();
-            return Long.valueOf(subject);
+            var payload = Jwts.parser().verifyWith(key).build()
+                    .parseSignedClaims(token).getPayload();
+            long userId = Long.parseLong(payload.getSubject());
+            Integer version = null;
+            Object raw = payload.get("ver");
+            if (raw instanceof Number n) version = n.intValue();
+            return new Session(userId, version);
         } catch (JwtException | IllegalArgumentException e) {
             return null;
         }
+    }
+
+    public record Session(long userId, Integer tokenVersion) {
     }
 }

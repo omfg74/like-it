@@ -71,7 +71,8 @@ function renderView(item, isOwner) {
   if (tags.length) {
     rows.push(`<div class="row"><span class="k">Теги</span><span>${tags.map(tagPill).join(' ')}</span></div>`);
   }
-  if (item.link) rows.push(`<div class="row"><span class="k">Ссылка</span><a href="${escapeHtml(item.link)}" target="_blank" rel="noopener">${escapeHtml(item.link)}</a></div>`);
+  const link = safeHttpUrl(item.link);
+  if (link) rows.push(`<div class="row"><span class="k">Ссылка</span><a href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a></div>`);
   if (item.place) rows.push(`<div class="row"><span class="k">Место</span>${escapeHtml(item.place)}</div>`);
   if (item.lat != null && item.lng != null) {
     rows.push(`<div class="row"><span class="k">На карте</span><a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener">📍 открыть в Яндекс.Картах</a></div>`);

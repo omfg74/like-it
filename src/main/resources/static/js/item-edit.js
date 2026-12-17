@@ -331,7 +331,7 @@ async function save() {
     } else {
       await api(`/api/items/${editItemId}`, { method: 'PUT', body: collectForm() });
     }
-    await deleteRemovedPhotos(id).catch(() => {});
+    await deleteRemovedPhotos(id);
     await uploadQueuedPhotos(id);
     // Новая карточка — возвращаемся на страницу «Мне нравится», редактирование — на просмотр карточки
     window.location.href = editItemId ? `/item.html?id=${id}` : '/app.html';

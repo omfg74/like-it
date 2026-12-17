@@ -176,8 +176,10 @@ public class ItemController {
         if (files == null || files.stream().allMatch(MultipartFile::isEmpty)) {
             throw new ApiException(400, "Файлы не переданы");
         }
-        for (MultipartFile file : files) {
-            if (file.isEmpty()) continue;
+        List<MultipartFile> incoming = files.stream().filter(f -> !f.isEmpty()).toList();
+        checkPhotoCapacity(store.photoCount(id), incoming.size());
+        for (MultipartFile file : incoming) uploads.assertImage(file);
+        for (MultipartFile file : incoming) {
             String filename = uploads.save(file);
             store.update("INSERT INTO photos (item_id, filename) VALUES (?, ?)", id, filename);
         }
@@ -200,6 +202,15 @@ public class ItemController {
         return Map.of("ok", true);
     }
 
+    /** Не больше 10 фото на карточку — то же ограничение, что в форме. */
+    static final int MAX_PHOTOS = 10;
+
+    static void checkPhotoCapacity(int existing, int incoming) {
+        if (existing + incoming > MAX_PHOTOS) {
+            throw new ApiException(400, "Не больше 10 фотографий на карточку");
+        }
+    }
+
     // --- Разбор payload ---
     private record Payload(String title, List<String> tags, String comment, String link,
                            String place, Double lat, Double lng, int isPublic) {
@@ -218,7 +229,7 @@ public class ItemController {
                 title,
                 tags,
                 str(body.get("comment")),
-                str(body.get("link")).trim(),
+                HttpLinks.require(str(body.get("link"))),
                 str(body.get("place")).trim(),
                 coord(body.get("lat")),
                 coord(body.get("lng")),

@@ -57,7 +57,8 @@ public class AuthController {
             // Аккаунт создан на сайте, но ещё не подтверждён через бота
             throw new ApiException(403, "Аккаунт ещё не подтверждён — откройте бота, отправьте /start и введите логин и код подтверждения с сайта");
         }
-        String token = jwtService.sign(((Number) user.get("id")).longValue(), (String) user.get("username"));
+        int tokenVersion = ((Number) user.get("token_version")).intValue();
+        String token = jwtService.sign(((Number) user.get("id")).longValue(), (String) user.get("username"), tokenVersion);
         ResponseCookie cookie = ResponseCookie.from("token", token)
                 .httpOnly(true)
                 .sameSite("Lax")

@@ -45,6 +45,20 @@ function mapLink(lat, lng) {
   return `https://yandex.ru/maps/?pt=${lng},${lat}&z=17&l=map`;
 }
 
+/** Только абсолютные http(s). javascript: и прочие схемы в href не попадают. */
+function safeHttpUrl(s) {
+  const raw = String(s ?? '').trim();
+  if (!/^https?:\/\//i.test(raw)) return '';
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (!u.hostname) return '';
+    return u.href;
+  } catch {
+    return '';
+  }
+}
+
 async function api(path, opts = {}) {
   const isForm = opts.body instanceof FormData;
   const res = await fetch(path, {
@@ -223,7 +237,8 @@ function tileHtml(item, { showAuthor = false } = {}) {
     : (item.tags && item.tags.length ? (tagEmoji(item.tags[0]) || '📌') : '📌');
   const icons = [];
   if (window.ME && item.user_id === window.ME.id) icons.push(`<a href="/item-edit.html?id=${item.id}" title="Редактировать" onclick="event.stopPropagation()">✏️</a>`);
-  if (item.link) icons.push(`<a href="${escapeHtml(item.link)}" target="_blank" rel="noopener" title="Ссылка" onclick="event.stopPropagation()">🔗</a>`);
+  const link = safeHttpUrl(item.link);
+  if (link) icons.push(`<a href="${escapeHtml(link)}" target="_blank" rel="noopener" title="Ссылка" onclick="event.stopPropagation()">🔗</a>`);
   if (item.lat != null && item.lng != null) icons.push(`<a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener" title="На карте" onclick="event.stopPropagation()">📍</a>`);
   const tags = (item.tags || []).slice(0, 3).map(tagPill).join('');
   const want = wantBtnHtml(item);

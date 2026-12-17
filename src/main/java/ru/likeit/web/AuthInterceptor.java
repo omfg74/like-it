@@ -49,10 +49,12 @@ public class AuthInterceptor implements HandlerInterceptor {
         if (cookies != null) {
             for (Cookie cookie : cookies) {
                 if (!"token".equals(cookie.getName())) continue;
-                Long userId = jwtService.parseUserId(cookie.getValue());
-                if (userId == null) continue;
-                Map<String, Object> candidate = store.userById(userId);
-                if (candidate != null && ((Number) candidate.get("is_active")).intValue() == 1) {
+                JwtService.Session session = jwtService.parseSession(cookie.getValue());
+                if (session == null) continue;
+                Map<String, Object> candidate = store.userById(session.userId());
+                if (candidate == null || ((Number) candidate.get("is_active")).intValue() != 1) continue;
+                int dbVersion = ((Number) candidate.get("token_version")).intValue();
+                if (tokenStillValid(session.tokenVersion(), dbVersion)) {
                     user = candidate;
                 }
             }
@@ -79,6 +81,16 @@ public class AuthInterceptor implements HandlerInterceptor {
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write(mapper.writeValueAsString(Map.of("error", message)));
         return false;
+    }
+
+    /**
+     * Cookie без ver — вход до появления версии токена. Их не рвём, пока пароль
+     * ни разу не меняли и в базе всё ещё 0. После смены пароля версия растёт,
+     * и старая cookie перестаёт подходить.
+     */
+    static boolean tokenStillValid(Integer tokenVersion, int dbVersion) {
+        if (tokenVersion == null) return dbVersion == 0;
+        return tokenVersion == dbVersion;
     }
 
     /** Текущий пользователь или null (аноним). */
