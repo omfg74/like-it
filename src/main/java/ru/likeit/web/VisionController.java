@@ -50,6 +50,11 @@ public class VisionController {
         return vision.status(true);
     }
 
+    @PostMapping("/api/admin/vision/models")
+    public Map<String, Object> listModels() {
+        return vision.listModels();
+    }
+
     @GetMapping("/api/vision/status")
     public Map<String, Object> status() {
         return vision.status(false);

@@ -8,7 +8,9 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.List;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -55,6 +57,22 @@ public class VisionClient {
         return LabelTexts.parse(mapper, body);
     }
 
+    /** OpenAI-совместимый GET {base}/models. Пустой или битый ответ — ошибка, не пустой список. */
+    public List<String> listModels(URI endpoint, String bearer) {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(endpoint)
+                .timeout(timeout)
+                .header("Accept", "application/json")
+                .GET();
+        if (bearer != null && !bearer.isBlank()) {
+            builder.header("Authorization", "Bearer " + bearer);
+        }
+        HttpResponse<String> response = send(endpoint, builder.build());
+        int code = response.statusCode();
+        log.info("Список моделей: host={} код={}", endpoint.getHost(), code);
+        requireOk(code);
+        return modelIds(response.body());
+    }
+
     private boolean acceptedCompletion(String body) {
         try {
             JsonNode choices = mapper.readTree(body).path("choices");
@@ -75,13 +93,38 @@ public class VisionClient {
         HttpResponse<String> response = send(endpoint, builder.build());
         int code = response.statusCode();
         log.info("Распознавание: host={} модель={} код={}", endpoint.getHost(), model, code);
+        requireOk(code);
+        return response.body();
+    }
+
+    private static void requireOk(int code) {
         if (code >= 300 && code < 400) {
             throw new VisionFailure(VisionFailure.Kind.DOWN, "Сервис распознавания ответил перенаправлением");
         }
         if (code < 200 || code >= 300) {
             throw new VisionFailure(VisionFailure.Kind.DOWN, "Сервис распознавания недоступен (код " + code + ")");
         }
-        return response.body();
+    }
+
+    private List<String> modelIds(String body) {
+        JsonNode data;
+        try {
+            data = mapper.readTree(body).get("data");
+        } catch (IOException e) {
+            throw badModelList();
+        }
+        if (data == null || !data.isArray()) throw badModelList();
+        List<String> ids = new ArrayList<>();
+        for (JsonNode item : data) {
+            JsonNode id = item.get("id");
+            if (id == null || !id.isTextual() || id.asText().isBlank()) throw badModelList();
+            ids.add(id.asText());
+        }
+        return List.copyOf(ids);
+    }
+
+    private static VisionFailure badModelList() {
+        return new VisionFailure(VisionFailure.Kind.BAD_RESPONSE, "Сервис вернул некорректный список моделей");
     }
 
     private HttpResponse<String> send(URI endpoint, HttpRequest request) {

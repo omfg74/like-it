@@ -23,6 +23,8 @@ class VisionRulesTest {
         URI uri = VisionEndpoint.chatCompletions("http://127.0.0.1:11434/v1/");
         assertEquals("http://127.0.0.1:11434/v1/chat/completions", uri.toString());
         assertEquals("http://127.0.0.1:11434", VisionEndpoint.origin(uri));
+        assertEquals("http://127.0.0.1:11434/v1/models", VisionEndpoint.models("http://127.0.0.1:11434/v1/").toString());
+        assertThrows(ApiException.class, () -> VisionEndpoint.models("  "));
     }
 
     @Test

@@ -38,12 +38,21 @@ public final class VisionEndpoint {
     }
 
     public static URI chatCompletions(String baseUrl) {
+        return resolve(baseUrl, "chat/completions", "Распознавание не настроено");
+    }
+
+    /** GET {base}/models. Пустой базовый URL — ошибка, а не пустой список. */
+    public static URI models(String baseUrl) {
+        return resolve(baseUrl, "models", "Укажите базовый URL API");
+    }
+
+    private static URI resolve(String baseUrl, String relative, String emptyMessage) {
         String normalized = normalizeBaseUrl(baseUrl);
         if (normalized.isEmpty()) {
-            throw new ApiException(400, "Распознавание не настроено");
+            throw new ApiException(400, emptyMessage);
         }
         try {
-            return URI.create(normalized + "/").resolve("chat/completions");
+            return URI.create(normalized + "/").resolve(relative);
         } catch (IllegalArgumentException e) {
             throw new ApiException(400, "Базовый URL распознавания некорректен");
         }

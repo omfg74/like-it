@@ -78,11 +78,16 @@ class VisionRecognitionTest {
 
     private enum Mode { LABEL, DOWN, SLEEP, GARBAGE, EMPTY, REDIRECT, REJECT, PAUSE }
 
+    private enum ModelsMode { LIST, EMPTY, GARBAGE, BROKEN, REDIRECT, REJECT }
+
     private static volatile Mode mode = Mode.LABEL;
+    private static volatile ModelsMode modelsMode = ModelsMode.LIST;
     private static volatile int chatHits;
     private static volatile int modelsHits;
     private static volatile int decoyHits;
     private static volatile String lastAuthorization = "";
+    private static volatile String lastModelsMethod = "";
+    private static volatile String lastModelsAuthorization = "";
     private static volatile String lastDecoyAuthorization = "";
 
     @DynamicPropertySource
@@ -101,6 +106,7 @@ class VisionRecognitionTest {
     @BeforeEach
     void setUp() throws Exception {
         mode = Mode.LABEL;
+        modelsMode = ModelsMode.LIST;
         logs = new ListAppender<>();
         logs.start();
         ((Logger) LoggerFactory.getLogger("ru.likeit")).addAppender(logs);
@@ -140,6 +146,64 @@ class VisionRecognitionTest {
         assertEquals("Распознавание не настроено", bare.path("reason").asText());
         mockMvc.perform(upload(admin)).andExpect(status().isConflict());
         assertEquals(hits, chatHits);
+    }
+
+    @Test
+    void adminCanListModelsWithoutEnablingRecognition() throws Exception {
+        save(false, STUB_BASE, "");
+        JsonNode settings = json(mockMvc.perform(get("/api/admin/vision").cookie(admin)).andExpect(status().isOk()).andReturn());
+        assertTrue(settings.path("key_configured").asBoolean());
+        assertTrue(settings.path("key_applies").asBoolean());
+        assertFalse(settings.toString().contains(KEY));
+        int chats = chatHits;
+        JsonNode listed = listModels();
+        assertEquals(List.of("qwen2.5vl", "text-only"), mapper.readerForListOf(String.class).readValue(listed.path("models")));
+        assertEquals("GET", lastModelsMethod);
+        assertEquals("Bearer " + KEY, lastModelsAuthorization);
+        assertFalse(listed.toString().contains(KEY));
+        assertEquals(chats, chatHits);
+        JsonNode status = visionStatus();
+        assertFalse(status.path("available").asBoolean());
+        assertEquals("Распознавание выключено", status.path("reason").asText());
+    }
+
+    @Test
+    void modelListNeedsBaseUrlAndRejectsBrokenPayload() throws Exception {
+        int hits = modelsHits;
+        save(true, "", "");
+        mockMvc.perform(post("/api/admin/vision/models").cookie(admin)).andExpect(status().isBadRequest());
+        assertEquals(hits, modelsHits);
+
+        save(true, STUB_BASE, "vision-test");
+        int chats = chatHits;
+        modelsMode = ModelsMode.GARBAGE;
+        mockMvc.perform(post("/api/admin/vision/models").cookie(admin)).andExpect(status().isBadGateway());
+        modelsMode = ModelsMode.BROKEN;
+        mockMvc.perform(post("/api/admin/vision/models").cookie(admin)).andExpect(status().isBadGateway());
+        modelsMode = ModelsMode.EMPTY;
+        JsonNode empty = listModels();
+        assertTrue(empty.path("models").isArray());
+        assertEquals(0, empty.path("models").size());
+        assertEquals(chats, chatHits);
+    }
+
+    @Test
+    void modelListDoesNotFollowRedirectOrSendKeyElsewhere() throws Exception {
+        save(true, STUB_BASE, "vision-test");
+        modelsMode = ModelsMode.REDIRECT;
+        int decoys = decoyHits;
+        MvcResult redirected = mockMvc.perform(post("/api/admin/vision/models").cookie(admin))
+                .andExpect(status().isBadGateway())
+                .andReturn();
+        assertTrue(redirected.getResponse().getContentAsString(StandardCharsets.UTF_8).contains("перенаправлен"));
+        assertEquals(decoys, decoyHits);
+
+        save(true, DECOY_BASE, "");
+        JsonNode foreign = json(mockMvc.perform(get("/api/admin/vision").cookie(admin)).andExpect(status().isOk()).andReturn());
+        assertFalse(foreign.path("key_applies").asBoolean());
+        mockMvc.perform(post("/api/admin/vision/models").cookie(admin)).andExpect(status().isBadGateway());
+        assertEquals("", lastDecoyAuthorization);
+        assertEquals(decoys + 1, decoyHits);
     }
 
     @Test
@@ -222,10 +286,11 @@ class VisionRecognitionTest {
     void timeoutMarksModelUnavailable() throws Exception {
         mode = Mode.SLEEP;
         save(true, STUB_BASE, "vision-test");
+        int decoys = decoyHits;
         JsonNode timedOut = check();
         assertFalse(timedOut.path("available").asBoolean());
         assertEquals("Сервис распознавания не ответил вовремя", timedOut.path("reason").asText());
-        assertEquals(0, decoyHits);
+        assertEquals(decoys, decoyHits);
     }
 
     @Test
@@ -275,6 +340,7 @@ class VisionRecognitionTest {
         mockMvc.perform(upload(null)).andExpect(status().isUnauthorized());
         mockMvc.perform(get("/api/vision/status")).andExpect(status().isUnauthorized());
         mockMvc.perform(post("/api/items/1/photos/1/recognize")).andExpect(status().isUnauthorized());
+        mockMvc.perform(post("/api/admin/vision/models")).andExpect(status().isUnauthorized());
     }
 
     @Test
@@ -315,6 +381,7 @@ class VisionRecognitionTest {
                 .content("{\"enabled\":true,\"base_url\":\"" + STUB_BASE + "\",\"model\":\"x\"}"))
                 .andExpect(status().isForbidden());
         mockMvc.perform(post("/api/admin/vision/check").cookie(bob)).andExpect(status().isForbidden());
+        mockMvc.perform(post("/api/admin/vision/models").cookie(bob)).andExpect(status().isForbidden());
         MvcResult settings = mockMvc.perform(get("/api/admin/vision").cookie(admin)).andExpect(status().isOk()).andReturn();
         assertFalse(settings.getResponse().getContentAsString().contains(KEY));
     }
@@ -334,6 +401,10 @@ class VisionRecognitionTest {
         ready.countDown();
         assertTrue(go.await(5, TimeUnit.SECONDS));
         return mockMvc.perform(get("/api/vision/status").cookie(admin)).andReturn().getResponse().getStatus();
+    }
+
+    private JsonNode listModels() throws Exception {
+        return json(mockMvc.perform(post("/api/admin/vision/models").cookie(admin)).andExpect(status().isOk()).andReturn());
     }
 
     private JsonNode check() throws Exception {
@@ -425,10 +496,7 @@ class VisionRecognitionTest {
     private static HttpServer startStub() {
         try {
             HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-            server.createContext("/v1/models", exchange -> {
-                modelsHits++;
-                send(exchange, 200, "{\"object\":\"list\",\"data\":[{\"id\":\"text-only\"}]}");
-            });
+            server.createContext("/v1/models", VisionRecognitionTest::models);
             server.createContext("/v1/chat/completions", VisionRecognitionTest::chat);
             server.setExecutor(Executors.newCachedThreadPool());
             server.start();
@@ -452,6 +520,26 @@ class VisionRecognitionTest {
             return server;
         } catch (IOException e) {
             throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static void models(HttpExchange exchange) throws IOException {
+        modelsHits++;
+        lastModelsMethod = exchange.getRequestMethod();
+        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+        lastModelsAuthorization = auth == null ? "" : auth;
+        switch (modelsMode) {
+            case REDIRECT -> {
+                exchange.getResponseHeaders().set("Location", DECOY_BASE + "/steal");
+                exchange.sendResponseHeaders(302, -1);
+                exchange.close();
+            }
+            case REJECT -> send(exchange, 400, "{\"error\":\"no\"}");
+            case GARBAGE -> send(exchange, 200, "не список");
+            case BROKEN -> send(exchange, 200, "{\"data\":[{\"id\":1}]}");
+            case EMPTY -> send(exchange, 200, "{\"object\":\"list\",\"data\":[]}");
+            case LIST -> send(exchange, 200,
+                    "{\"object\":\"list\",\"data\":[{\"id\":\"qwen2.5vl\"},{\"id\":\"text-only\"}]}");
         }
     }
 

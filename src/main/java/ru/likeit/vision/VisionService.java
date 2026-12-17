@@ -3,6 +3,7 @@ package ru.likeit.vision;
 import java.net.URI;
 import java.time.Duration;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -73,6 +74,27 @@ public class VisionService {
         return adminView();
     }
 
+    /**
+     * GET {base}/models по сохранённому URL. Модель и включённость не нужны.
+     * Кэш доступности не меняется: список не доказывает, что модель принимает изображения.
+     */
+    public Map<String, Object> listModels() {
+        Settings settings = read();
+        if (settings.baseUrl().isBlank()) {
+            throw new ApiException(400, "Укажите базовый URL API");
+        }
+        URI endpoint = VisionEndpoint.models(settings.baseUrl());
+        String bearer = VisionEndpoint.bearer(apiKey, apiOrigin, endpoint);
+        try {
+            List<String> ids = client.listModels(endpoint, bearer);
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("models", ids);
+            return out;
+        } catch (VisionFailure failure) {
+            throw new ApiException(502, failure.getMessage());
+        }
+    }
+
     /** force — кнопка «Проверить подключение». Обычный статус берёт свежий кэш. */
     public Map<String, Object> status(boolean force) {
         Settings settings = read();
@@ -128,9 +150,9 @@ public class VisionService {
     }
 
     private boolean keyApplies(Settings settings) {
-        if (apiKey.isBlank() || !settings.configured()) return false;
+        if (apiKey.isBlank() || settings.baseUrl().isBlank()) return false;
         try {
-            return VisionEndpoint.bearer(apiKey, apiOrigin, VisionEndpoint.chatCompletions(settings.baseUrl())) != null;
+            return VisionEndpoint.bearer(apiKey, apiOrigin, VisionEndpoint.models(settings.baseUrl())) != null;
         } catch (ApiException e) {
             return false;
         }

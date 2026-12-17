@@ -95,7 +95,38 @@ async function removeUser(id, name) {
 function visionKeyText(settings) {
   if (!settings.key_configured) return 'Ключ в .env не задан. Запрос уйдёт без него.';
   if (settings.key_applies) return 'Ключ задан и отправится только на origin этого URL.';
+  if (!settings.base_url) return 'Ключ задан. Он уйдёт на сервис, только если origin базового URL совпадёт с VISION_API_ORIGIN.';
   return 'Ключ задан, но на этот URL не отправляется: origin не совпадает с VISION_API_ORIGIN.';
+}
+
+function clearModelList() {
+  document.getElementById('v-models-list').replaceChildren();
+}
+
+function showModelList(models, result) {
+  if (!Array.isArray(models)) throw new Error('Сервер не вернул список моделей');
+  for (const id of models) {
+    if (typeof id !== 'string' || !id.trim()) throw new Error('Сервер вернул список моделей в неожиданном виде');
+  }
+  const host = document.getElementById('v-models-list');
+  host.replaceChildren();
+  if (models.length === 0) {
+    result.textContent = 'Сервис не вернул ни одной модели.';
+    return;
+  }
+  result.textContent = 'Нажмите модель, чтобы подставить её ID. Это ничего не сохраняет и не включает распознавание.';
+  const current = document.getElementById('v-model').value;
+  for (const id of models) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn small secondary' + (id === current ? ' picked' : '');
+    button.textContent = id;
+    button.addEventListener('click', () => {
+      document.getElementById('v-model').value = id;
+      host.querySelectorAll('button').forEach((item) => item.classList.toggle('picked', item === button));
+    });
+    host.appendChild(button);
+  }
 }
 
 function fillVision(settings) {
@@ -143,9 +174,25 @@ async function saveVision() {
   document.getElementById('v-save').addEventListener('click', async () => {
     try {
       await saveVision();
+      clearModelList();
       document.getElementById('v-check-result').textContent = 'Настройки сохранены. Доступность модели нужно проверить заново.';
     } catch (e) {
       showFormError(document.getElementById('vision-error'), e.message);
+    }
+  });
+  document.getElementById('v-models').addEventListener('click', async () => {
+    const err = document.getElementById('vision-error');
+    const result = document.getElementById('v-check-result');
+    clearFormError(err);
+    clearModelList();
+    result.textContent = 'Запрашиваем список моделей…';
+    try {
+      await saveVision();
+      const data = await api('/api/admin/vision/models', { method: 'POST' });
+      showModelList(data.models, result);
+    } catch (e) {
+      result.textContent = '';
+      showFormError(err, e.message);
     }
   });
   document.getElementById('v-check').addEventListener('click', async () => {
