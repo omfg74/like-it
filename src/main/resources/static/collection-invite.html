@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Приглашение в подборку — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header">
+    <div class="header-inner"><a href="/" class="logo">like<span>·</span>it</a></div>
+  </header>
+  <main class="container collections-page">
+    <div class="page-title"><h1>Приглашение в подборку</h1></div>
+    <section class="form-card">
+      <p id="invite-loading" role="status">Проверяем приглашение…</p>
+      <div class="error-box" id="invite-error" role="alert"></div>
+      <div id="invite-login" hidden>
+        <p>Войдите, чтобы посмотреть приглашение. Вход не добавит вас в подборку.</p>
+        <a class="btn" id="invite-login-link">Войти</a>
+      </div>
+      <div id="invite-ready" hidden>
+        <h2 id="invite-title"></h2>
+        <p>Можно добавлять свои публичные карточки с подписями. Участие добровольное: можно выйти в любой момент.</p>
+        <div class="form-actions">
+          <span id="invite-accept-wrap"><button type="button" class="btn" id="invite-accept">Принять приглашение</button></span>
+          <span id="invite-open-wrap" hidden><a id="invite-open" class="btn">Открыть редактор участия</a></span>
+          <a href="/">На главную</a>
+        </div>
+      </div>
+    </section>
+  </main>
+  <script src="/js/common.js" defer></script>
+  <script src="/js/collection-invite-link.js" defer></script>
+  <script src="/js/collection-request.js" defer></script>
+  <script src="/js/collection-invite.js" defer></script>
+</body>
+</html>

@@ -61,6 +61,34 @@ function renderLightbox() {
   box.querySelector('.lb-next').style.display = single ? 'none' : '';
 }
 
+function recommendationThanksLabel(thanked) {
+  return thanked ? 'Отозвать благодарность' : 'Поблагодарить за рекомендацию';
+}
+
+function bindRecommendationThanks(itemId, thanked) {
+  const button = document.getElementById('recommendation-thanks');
+  const error = document.getElementById('error');
+  button.addEventListener('click', async () => {
+    if (button.disabled) return;
+    const desired = !thanked;
+    clearFormError(error);
+    button.disabled = true;
+    try {
+      const data = await api(`/api/items/${itemId}/recommendation-thanks`, {
+        method: 'PUT', body: { thanked: desired },
+      });
+      if (data.thanked !== desired) throw new Error('Сервер не подтвердил изменение благодарности');
+      thanked = data.thanked;
+      button.textContent = recommendationThanksLabel(thanked);
+      button.parentElement.hidden = !data.available;
+    } catch (e) {
+      showFormError(error, e.message);
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
 /* ---------- Просмотр ---------- */
 function renderView(item, isOwner) {
   const a = item.author;
@@ -77,6 +105,11 @@ function renderView(item, isOwner) {
   if (Number.isSafeInteger(originalId) && originalId > 0) {
     rows.push(`<div class="row"><span class="k">Оригинал</span><a href="item.html?id=${originalId}">Открыть исходную карточку</a></div>`);
   }
+  const thanksCount = item.recommendation_thanks_count;
+  if (isOwner && Number.isSafeInteger(thanksCount) && thanksCount > 0) {
+    rows.push(`<div class="row">Благодарностей за рекомендацию: ${thanksCount}</div>`);
+  }
+  const canThank = isOwner && typeof item.recommendation_thanked === 'boolean';
   if (item.place) rows.push(`<div class="row"><span class="k">Место</span>${escapeHtml(item.place)}</div>`);
   if (item.lat != null && item.lng != null) {
     rows.push(`<div class="row"><span class="k">На карте</span><a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener">📍 открыть в Яндекс.Картах</a></div>`);
@@ -97,9 +130,12 @@ function renderView(item, isOwner) {
         `<img src="${escapeHtml(p.url)}" alt="" loading="lazy" data-photo-idx="${i}" title="Открыть на весь экран">`).join('')}</div>` : ''}
       ${item.comment ? `<p style="white-space:pre-wrap">${escapeHtml(item.comment)}</p>` : ''}
       <div class="view-meta">${rows.join('')}</div>
+      ${canThank ? `<div class="want-bar"><button type="button" class="btn small secondary"
+        id="recommendation-thanks">${recommendationThanksLabel(item.recommendation_thanked)}</button></div>` : ''}
       ${wantBtnHtml(item) ? `<div class="want-bar">${wantBtnHtml(item)}</div>` : ''}
     </div>`;
 
+  if (canThank) bindRecommendationThanks(item.id, item.recommendation_thanked);
   document.querySelectorAll('#page [data-photo-idx]').forEach((img) => {
     img.addEventListener('click', () => openLightbox(Number(img.dataset.photoIdx)));
   });
@@ -128,6 +164,7 @@ function renderView(item, isOwner) {
     const data = await api(`/api/items/${viewItemId}`);
     document.getElementById('back').href = me ? '/app.html' : 'javascript:history.back()';
     renderView(data.item, data.is_owner);
+    void loadRelatedItems(data.item);
   } catch (e) {
     showFormError(err, e.message);
     document.getElementById('page').innerHTML = '';

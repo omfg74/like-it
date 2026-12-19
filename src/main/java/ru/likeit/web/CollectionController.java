@@ -36,8 +36,8 @@ import ru.likeit.data.CollectionStore.DraftEntry;
 @RequestMapping(CollectionController.PATH)
 public class CollectionController {
     static final String PATH = "/api/collections";
-    private static final String SHARE_KEY = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-    private static final Pattern SHARE_PATH = Pattern.compile(PATH + "/share/" + SHARE_KEY);
+    static final String UUID_V4 = "[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
+    private static final Pattern SHARE_PATH = Pattern.compile(PATH + "/share/" + UUID_V4);
 
     private static final int MAX_TITLE = 120;
     private static final int MAX_CAPTION = 300;
@@ -55,46 +55,46 @@ public class CollectionController {
 
     @GetMapping
     public ResponseEntity<List<CollectionStore.Summary>> list(HttpServletRequest request) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(collections.list(owner(request)));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(collections.list(actor(request)));
     }
 
     @GetMapping("/cards")
     public ResponseEntity<CollectionStore.Choices> cards(HttpServletRequest request,
             @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "0") int offset) {
-        long owner = owner(request);
+        long owner = actor(request);
         if (q.length() > MAX_TITLE || offset < 0) throw new ApiException(400, "Некорректный запрос карточек");
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(collections.choices(owner, q, offset));
     }
 
     @GetMapping("/{id}")
     public ResponseEntity<CollectionStore.EditView> edit(HttpServletRequest request, @PathVariable long id) {
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(collections.editView(owner(request), id));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(collections.editView(actor(request), id));
     }
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public CollectionStore.Summary create(HttpServletRequest request, @RequestBody JsonNode body) {
-        return collections.create(owner(request), draft(body));
+        return collections.create(actor(request), draft(body));
     }
 
     @PutMapping("/{id}")
     public CollectionStore.Summary update(HttpServletRequest request, @PathVariable long id,
             @RequestBody JsonNode body) {
-        return collections.update(owner(request), id, draft(body));
+        return collections.update(actor(request), id, draft(body));
     }
 
     @PostMapping("/{id}/rotate")
     public Map<String, String> rotate(HttpServletRequest request, @PathVariable long id) {
-        return Map.of("key", collections.rotate(owner(request), id));
+        return Map.of("key", collections.rotate(actor(request), id));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(HttpServletRequest request, @PathVariable long id) {
-        collections.delete(owner(request), id);
+        collections.delete(actor(request), id);
     }
 
-    @GetMapping("/share/{key:" + SHARE_KEY + "}")
+    @GetMapping("/share/{key:" + UUID_V4 + "}")
     public CollectionStore.PublicView shared(@PathVariable String key, HttpServletResponse response) {
         // Запрещаем хранить в кеше и саму подборку, и 404 после отзыва ссылки.
         response.setHeader(HttpHeaders.CACHE_CONTROL, CacheControl.noStore().getHeaderValue());
@@ -108,7 +108,7 @@ public class CollectionController {
         return Map.of("error", "Некорректные данные подборки");
     }
 
-    private static long owner(HttpServletRequest request) {
+    static long actor(HttpServletRequest request) {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         if (user == null) throw new ApiException(401, "Требуется вход");
         return ((Number) user.get("id")).longValue();
@@ -131,12 +131,17 @@ public class CollectionController {
                 throw new ApiException(400, "Некорректная карточка в подборке");
             }
             if (!seen.add(itemId.longValue())) throw new ApiException(400, "Карточки в подборке не должны повторяться");
-            JsonNode caption = entry.path("caption");
-            if (!caption.isMissingNode() && (!caption.isTextual() || caption.textValue().strip().length() > MAX_CAPTION)) {
-                throw new ApiException(400, "Подпись к карточке не должна быть длиннее 300 символов");
-            }
-            parsed.add(new DraftEntry(itemId.longValue(), caption.isMissingNode() ? "" : caption.textValue().strip()));
+            parsed.add(new DraftEntry(itemId.longValue(), caption(entry)));
         }
         return new Draft(name.textValue().strip(), parsed);
+    }
+
+    static String caption(JsonNode entry) {
+        JsonNode caption = entry.path("caption");
+        if (caption.isMissingNode()) return "";
+        if (!caption.isTextual() || caption.textValue().strip().length() > MAX_CAPTION) {
+            throw new ApiException(400, "Подпись к карточке не должна быть длиннее 300 символов");
+        }
+        return caption.textValue().strip();
     }
 }

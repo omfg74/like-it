@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="referrer" content="no-referrer">
+  <title>Совместные подборки — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header" id="header"></header>
+  <main class="container collections-page">
+    <div class="page-title"><h1 id="part-title">Совместные подборки</h1></div>
+    <div class="error-box" id="part-error" role="alert"></div>
+    <p id="part-loading" role="status">Загрузка…</p>
+    <p id="part-status" role="status"></p>
+
+    <section id="part-dashboard" hidden>
+      <p>Здесь подборки, в которые вас пригласили и в которых вы согласились участвовать.</p>
+      <ul class="collection-list" id="part-memberships" role="list"></ul>
+      <p class="empty" id="part-empty" hidden>Вы пока не участвуете в чужих подборках.</p>
+      <a href="/collections.html">Мои подборки</a>
+    </section>
+
+    <section class="form-card" id="part-editor" hidden>
+      <fieldset class="collection-fields" id="part-editor-fields">
+        <h2>Мои карточки</h2>
+        <p>Ваши карточки идут после карточек владельца. Скрытые карточки гости не видят.
+          Можно добавить до 25 своих публичных карточек.</p>
+        <p id="part-no-entries" hidden>Вы пока не добавили карточки.</p>
+        <ol class="collection-entries" id="part-entries"></ol>
+        <div class="collection-picker">
+          <form id="part-search-form">
+            <label class="field" for="part-search">Найти свою публичную карточку</label>
+            <div class="form-actions">
+              <input type="search" id="part-search" maxlength="120">
+              <button type="submit" class="btn secondary">Найти</button>
+            </div>
+          </form>
+          <form id="part-add-form">
+            <label class="field" for="part-choice">Результаты поиска</label>
+            <select id="part-choice" required></select>
+            <label class="field" for="part-caption">Подпись (необязательно)</label>
+            <input id="part-caption" type="text" maxlength="300">
+            <div class="form-actions">
+              <button type="submit" class="btn secondary" id="part-add">Добавить карточку</button>
+              <span id="part-more-wrap" hidden><button type="button" class="btn secondary" id="part-more">Показать ещё</button></span>
+            </div>
+          </form>
+          <div class="error-box" id="part-picker-error" role="alert"></div>
+          <p id="part-picker-status" role="status"></p>
+        </div>
+        <div class="form-actions">
+          <a class="btn secondary" id="part-preview">Посмотреть подборку</a>
+          <a href="/collection-participation.html">Моё участие</a>
+          <button type="button" class="btn danger" id="part-leave">Выйти из подборки</button>
+        </div>
+      </fieldset>
+    </section>
+
+    <section class="form-card" id="part-management" hidden>
+      <fieldset class="collection-fields" id="part-management-fields">
+        <h2>Приглашение</h2>
+        <p>Это не ссылка просмотра. Отправьте её вручную одному человеку: он сможет войти и явно принять приглашение.
+          Оно действует 7 дней и используется один раз. В подборке может быть до 10 приглашённых участников.</p>
+        <p>Замена или отзыв приглашения не меняют ссылку просмотра и не исключают тех, кто уже присоединился.</p>
+        <p id="part-expiry"></p>
+        <div class="form-actions">
+          <button type="button" class="btn secondary" id="part-issue">Создать приглашение</button>
+          <span id="part-revoke-wrap" hidden><button type="button" class="btn secondary" id="part-revoke">Отозвать приглашение</button></span>
+        </div>
+        <div id="part-invite-link-wrap" hidden>
+          <label class="field" for="part-invite-link">Ссылка-приглашение (доступна до ухода с этой страницы)</label>
+          <input type="url" id="part-invite-link" readonly>
+          <div class="form-actions"><button type="button" class="btn secondary" id="part-copy">Скопировать</button></div>
+        </div>
+        <h2>Участники</h2>
+        <p id="part-no-members" hidden>Пока никто не присоединился.</p>
+        <ul class="collection-list" id="part-members" role="list"></ul>
+        <div class="form-actions"><a id="part-owner-edit">К редактированию подборки</a></div>
+      </fieldset>
+    </section>
+  </main>
+  <script src="/js/common.js" defer></script>
+  <script src="/js/collection-invite-link.js" defer></script>
+  <script src="/js/collection-request.js" defer></script>
+  <script src="/js/collection-participation.js" defer></script>
+</body>
+</html>

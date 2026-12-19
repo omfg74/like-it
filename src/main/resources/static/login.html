@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
   <title>Вход — like·it</title>
   <link rel="stylesheet" href="/css/style.css">
 </head>
@@ -27,6 +28,7 @@
     </div>
   </div>
   <script src="/js/common.js"></script>
+  <script src="/js/collection-invite-link.js"></script>
   <script>
     'use strict';
     const form = document.getElementById('form');
@@ -46,7 +48,9 @@
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || 'Не удалось войти');
-        window.location.href = '/app.html';
+        const next = collectionAfterLogin(window.location.hash);
+        if (next === '/app.html') window.location.href = next;
+        else window.location.replace(next);
       } catch (err) {
         showFormError(document.getElementById('error'), err.message);
         btn.disabled = false;

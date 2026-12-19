@@ -20,7 +20,7 @@ import ru.likeit.web.ApiException;
 @DependsOnDatabaseInitialization
 public class CollectionStore {
     private static final int CARDS_PAGE_SIZE = 25;
-    private static final RowMapper<Summary> SUMMARY = (rs, row) ->
+    static final RowMapper<Summary> SUMMARY = (rs, row) ->
             new Summary(rs.getLong("id"), rs.getString("title"), rs.getString("share_key"));
 
     private final JdbcTemplate jdbc;
@@ -91,13 +91,22 @@ public class CollectionStore {
                 SELECT i.id, i.title, e.caption,
                        (SELECT '/uploads/' || p.filename FROM photos p
                         WHERE p.item_id = i.id ORDER BY p.id LIMIT 1) AS photo_url
-                FROM card_collections c
-                JOIN card_collection_entries e ON e.collection_id = c.id
-                JOIN items i ON i.id = e.item_id AND i.user_id = c.owner_id AND i.is_public = 1
-                WHERE c.id = ?
-                ORDER BY e.position
+                FROM (
+                    SELECT e.item_id, c.owner_id AS card_owner, e.caption, 0 AS section, e.position AS sort_order
+                    FROM card_collections c
+                    JOIN card_collection_entries e ON e.collection_id = c.id
+                    WHERE c.id = ?
+                    UNION ALL
+                    SELECT e.item_id, m.user_id, e.caption, 1, e.id
+                    FROM card_collection_contributions e
+                    JOIN card_collection_members m ON m.collection_id = e.collection_id AND m.user_id = e.member_id
+                    JOIN users u ON u.id = m.user_id AND u.is_active = 1
+                    WHERE e.collection_id = ?
+                ) e
+                JOIN items i ON i.id = e.item_id AND i.user_id = e.card_owner AND i.is_public = 1
+                ORDER BY e.section, e.sort_order
                 """, (rs, row) -> new PublicEntry(rs.getLong("id"), rs.getString("title"),
-                rs.getString("caption"), rs.getString("photo_url")), summary.id());
+                rs.getString("caption"), rs.getString("photo_url")), summary.id(), summary.id());
         return new PublicView(summary.title(), entries);
     }
 
@@ -154,7 +163,7 @@ public class CollectionStore {
                 """, rows);
     }
 
-    private static <T> T one(List<T> rows) {
+    static <T> T one(List<T> rows) {
         if (rows.isEmpty()) throw notFound();
         return rows.getFirst();
     }
@@ -163,7 +172,7 @@ public class CollectionStore {
         if (rows != 1) throw notFound();
     }
 
-    private static ApiException notFound() {
+    static ApiException notFound() {
         return new ApiException(404, "Подборка не найдена");
     }
 }

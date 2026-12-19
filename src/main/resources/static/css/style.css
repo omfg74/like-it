@@ -588,10 +588,13 @@ dialog h2 { margin: 0 0 14px; font-size: 18px; }
 .collection-entry > strong, .collection-row > strong, .collection-caption { overflow-wrap: anywhere; }
 .collection-entry .field { margin-top: 8px; }
 .collection-picker { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
-.collection-picker select, #collection-link { max-width: 100%; }
+.collection-picker select, #collection-link, #part-invite-link { max-width: 100%; }
 .collections-page .form-actions { flex-wrap: wrap; }
 .collection-caption { margin: 0; padding: 0 12px 12px; }
-#shared-title, .collection-public-grid .tile-title { overflow-wrap: anywhere; }
+#shared-title, #part-title, .collection-public-grid .tile-title { overflow-wrap: anywhere; }
+#item-related { margin-top: 16px; }
+#item-related h2 { margin-top: 0; }
+#item-related li { overflow-wrap: anywhere; }
 .vision-duplicates:not(:empty) { margin-top: 10px; }
 .vision-duplicates ul { margin: 4px 0 0; }
 

@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import ru.likeit.data.RecommendationThanksStore;
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
 import ru.likeit.link.LinkPreviewService;
@@ -34,13 +35,15 @@ import ru.likeit.link.LinkPreviewService;
 public class ItemController {
 
     private final Store store;
+    private final RecommendationThanksStore thanks;
     private final Uploads uploads;
     private final LinkPreviewService links;
     private final TransactionTemplate transactions;
 
-    public ItemController(Store store, Uploads uploads, LinkPreviewService links,
+    public ItemController(Store store, RecommendationThanksStore thanks, Uploads uploads, LinkPreviewService links,
                           PlatformTransactionManager transactions) {
         this.store = store;
+        this.thanks = thanks;
         this.uploads = uploads;
         this.links = links;
         this.transactions = new TransactionTemplate(transactions);
@@ -88,8 +91,25 @@ public class ItemController {
                 WHERE trial.item_id = ?
                 """, List.of(id));
         if (!originals.isEmpty()) dto.put("original_item_id", originals.getFirst().get("id"));
+        if (isOwner) {
+            long count = thanks.countForOwner(id, viewerId);
+            if (count > 0) dto.put("recommendation_thanks_count", count);
+            thanks.sentState(id, viewerId).ifPresent(sent -> dto.put("recommendation_thanked", sent));
+        }
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         return Map.of("item", dto, "is_owner", isOwner);
+    }
+
+    @PutMapping(value = "/api/items/{id}/recommendation-thanks", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Map<String, Object> setRecommendationThanks(HttpServletRequest request, HttpServletResponse response,
+                                                      @PathVariable long id, @RequestBody Map<String, Object> body) {
+        long senderId = authenticatedUserId(request);
+        if (!(body.get("thanked") instanceof Boolean thanked)) {
+            throw new ApiException(400, "Укажите, отправить или отозвать благодарность");
+        }
+        boolean available = thanks.setSent(id, senderId, thanked);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return Map.of("thanked", thanked, "available", available);
     }
 
     @PutMapping("/api/items/{id}")

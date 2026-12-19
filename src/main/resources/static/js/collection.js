@@ -6,6 +6,8 @@ const list = document.getElementById('shared-entries');
 const empty = document.getElementById('shared-empty');
 const error = document.getElementById('shared-error');
 const loading = document.getElementById('shared-loading');
+const participation = document.getElementById('shared-participation');
+const participationWrap = document.getElementById('shared-participation-wrap');
 let current;
 
 function card({ itemId, title, caption, photoUrl }) {
@@ -42,6 +44,7 @@ async function loadCollection() {
   const request = new AbortController();
   current = request;
   empty.hidden = true;
+  participationWrap.hidden = true;
   loading.hidden = false;
   error.classList.remove('show');
   error.textContent = '';
@@ -64,6 +67,8 @@ async function loadCollection() {
     document.title = `${data.title} — like·it`;
     list.replaceChildren(...data.entries.map(card));
     empty.hidden = data.entries.length !== 0;
+    participation.href = `/collection-participation.html#${key}`;
+    participationWrap.hidden = false;
   } catch (e) {
     if (request.signal.aborted) return;
     error.textContent = e instanceof TypeError || e instanceof SyntaxError

@@ -130,6 +130,7 @@ function addEntry() {
 function showShare(key) {
   byId('link').value = new URL(sharePath(key), location.origin).href;
   byId('preview').href = sharePath(key);
+  byId('collaboration').href = `/collection-participation.html?manage=${editId}`;
   byId('sharing').hidden = false;
 }
 

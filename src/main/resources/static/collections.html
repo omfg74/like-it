@@ -15,7 +15,10 @@
     <p id="collection-loading" role="status">Загрузка…</p>
 
     <section id="collection-list-view" aria-label="Мои подборки" hidden>
-      <a class="btn" href="/collections.html?new">Создать подборку</a>
+      <div class="form-actions">
+        <a class="btn" href="/collections.html?new">Создать подборку</a>
+        <a class="btn secondary" href="/collection-participation.html">Моё участие</a>
+      </div>
       <p>Выберите свои публичные карточки, задайте порядок и поделитесь ссылкой.</p>
       <ul class="collection-list" id="collection-list" role="list"></ul>
       <p class="empty" id="collection-empty" hidden>У вас пока нет подборок.</p>
@@ -69,6 +72,7 @@
             <button type="button" class="btn secondary" id="collection-rotate">Заменить ссылку</button>
           </div>
           <div class="form-actions">
+            <a class="btn secondary" id="collection-collaboration">Приглашения и участники</a>
             <button type="button" class="btn danger" id="collection-delete">Удалить подборку</button>
           </div>
         </section>

@@ -49,6 +49,7 @@ public class AuthInterceptor implements HandlerInterceptor {
 
         String path = request.getRequestURI();
         if (PUBLIC_PATHS.contains(path)) return true;
+        if ("GET".equals(request.getMethod()) && path.matches("/api/items/[0-9]+/related")) return true;
         // Публичное чтение по ссылке открывается даже без входа
         if ("GET".equalsIgnoreCase(request.getMethod())
                 && (path.matches("/api/items/\\d+") || path.matches("/api/users/[^/]+")
