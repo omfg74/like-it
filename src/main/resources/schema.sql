@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS photo_drafts (
   message_id INTEGER NOT NULL CHECK (message_id > 0),
   filename TEXT NOT NULL,
   title TEXT NOT NULL DEFAULT '',
+  comment TEXT NOT NULL DEFAULT '',
   awaiting_title INTEGER NOT NULL DEFAULT 0,
   title_update_id INTEGER,
   status TEXT NOT NULL DEFAULT 'open',

@@ -2,7 +2,6 @@ package ru.likeit.data;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
 
 import jakarta.annotation.PostConstruct;
@@ -53,11 +52,11 @@ public class CollectionStore {
     }
 
     public Choices choices(long owner, String search, int offset) {
-        String query = search.strip().toLowerCase(Locale.ROOT);
+        CardSearch query = CardSearch.of(search);
         try (var cards = jdbc.queryForStream("""
                 SELECT id, title FROM items WHERE user_id = ? AND is_public = 1 ORDER BY id DESC
                 """, (rs, row) -> new CardChoice(rs.getLong("id"), rs.getString("title")), owner)) {
-            var matches = cards.filter(card -> card.title().toLowerCase(Locale.ROOT).contains(query))
+            var matches = cards.filter(card -> query.matches(card.title()))
                     .skip(offset).limit(CARDS_PAGE_SIZE + 1L).toList();
             return matches.size() > CARDS_PAGE_SIZE
                     ? new Choices(matches.subList(0, CARDS_PAGE_SIZE), true)

@@ -228,6 +228,10 @@ class CollectionWebTest {
                 .andExpect(jsonPath("$.cards.length()").value(25))
                 .andExpect(jsonPath("$.hasMore").value(true))
                 .andExpect(jsonPath("$.cards[0].title").value("Чай 25"));
+        mvc.perform(get(API + "/cards").cookie(ownerCookie).param("q", "25 ЧАЙ"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.cards.length()").value(1))
+                .andExpect(jsonPath("$.cards[0].title").value("Чай 25"));
         mvc.perform(get(API + "/cards").cookie(ownerCookie).param("q", "ЧАЙ").param("offset", "25"))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.cards.length()").value(1))

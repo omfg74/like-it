@@ -54,6 +54,8 @@ public class TelegramBot {
     private static final Duration API_TIMEOUT = Duration.ofSeconds(35);
     private static final Duration PHOTO_TIMEOUT = Duration.ofSeconds(20);
     private static final int MAX_FILE_INFO_BYTES = 64 * 1024;
+    private static final String PHOTO_HINT = "Отправьте одно фото. Первая строка подписи — название, "
+            + "остальные — заметка. Последний черновик — /draft.";
 
     private final Store store;
     private final LinkInbox links;
@@ -218,14 +220,13 @@ public class TelegramBot {
             case SEVERAL_LINKS -> send(chatId, "Отправьте одну ссылку отдельным сообщением.");
             case TEXT_LINK -> acceptPageLink(chatId, telegramId, urls.getFirst());
             case PHOTO_LINK -> acceptPhotoLink(chatId, telegramId, urls.getFirst(), message.get("photo"));
-            case PHOTO -> acceptPlainPhoto(updateId, chatId, telegramId, messageId(message), caption.trim(),
+            case PHOTO -> acceptPlainPhoto(updateId, chatId, telegramId, messageId(message), caption,
                     message.get("photo"));
             case TITLE_REPLY -> acceptPhotoTitle(updateId, chatId, telegramId, text, explicitReply, message);
             case ALBUM -> send(chatId, "Альбом пока не сохраняю. Отправьте одно фото.");
             case OTHER -> {
                 if (!bound || !photos.replayTitle(updateId, chatId, telegramId, outcome -> sendKeyboard(chatId, outcome))) {
-                    send(chatId, bound ? "Отправьте одно фото. Подпись станет названием. Последний черновик — /draft."
-                            : "Отправьте /start, чтобы подтвердить регистрацию.");
+                    send(chatId, bound ? PHOTO_HINT : "Отправьте /start, чтобы подтвердить регистрацию.");
                 }
             }
         }
@@ -240,8 +241,7 @@ public class TelegramBot {
             return;
         }
         if (store.activeUserByTelegram(telegramId) != null) {
-            send(chatId, "Аккаунт уже привязан. Отправьте одно фото — подпись станет названием. "
-                    + "Чтобы снова открыть последний фото-черновик, отправьте /draft.");
+            send(chatId, "Аккаунт уже привязан. " + PHOTO_HINT);
             return;
         }
         beginRegistration(chatId);

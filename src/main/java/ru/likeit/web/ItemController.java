@@ -54,30 +54,7 @@ public class ItemController {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         long userId = ((Number) user.get("id")).longValue();
 
-        StringBuilder sql = new StringBuilder("SELECT i.* FROM items i WHERE i.user_id = ?");
-        List<Object> params = new ArrayList<>();
-        params.add(userId);
-        if (tag != null && !tag.isBlank()) {
-            sql.append("""
-                     AND EXISTS (SELECT 1 FROM item_tags it
-                                 JOIN tags t ON t.id = it.tag_id
-                                 WHERE it.item_id = i.id AND t.name = ?)""");
-            params.add(tag.trim().toLowerCase());
-        }
-        if (q != null && !q.isBlank()) {
-            String like = "%" + q.trim() + "%";
-            sql.append(" AND (i.title LIKE ? OR i.comment LIKE ? OR i.place LIKE ?");
-            params.add(like);
-            params.add(like);
-            params.add(like);
-            sql.append("""
-                     OR EXISTS (SELECT 1 FROM item_tags it2
-                                JOIN tags t2 ON t2.id = it2.tag_id
-                                WHERE it2.item_id = i.id AND t2.name LIKE ?))""");
-            params.add(like);
-        }
-        sql.append(" ORDER BY datetime(i.created_at) DESC, i.id DESC LIMIT 500");
-        List<Map<String, Object>> items = store.queryForList(sql.toString(), params).stream()
+        List<Map<String, Object>> items = store.ownItems(userId, q, tag).stream()
                 .map(i -> store.itemDto(i, false, userId))
                 .toList();
         return Map.of("items", items);

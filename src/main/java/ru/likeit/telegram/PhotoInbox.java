@@ -191,16 +191,16 @@ public class PhotoInbox {
             deliver.accept(Outcome.notice(e.getMessage()));
             return;
         }
-        String normalized = normalizeTitle(caption);
-        boolean tooLong = normalized.length() > MAX_TITLE;
-        String title = tooLong ? "" : normalized;
+        Caption parts = Caption.parse(caption);
+        boolean tooLong = parts.title().length() > MAX_TITLE;
+        String title = tooLong ? "" : parts.title();
         long userId = ((Number) user.get("id")).longValue();
         long now = clock.millis();
         long id;
         try {
             id = transactions.execute(status -> {
                 long draftId = store.insertPhotoDraft(userId, chatId, telegramId, updateId, messageId, filename,
-                        title, now, now + DRAFT_TTL.toMillis());
+                        title, parts.comment(), now, now + DRAFT_TTL.toMillis());
                 if (title.isEmpty()) store.clearOtherAwaitingTitles(chatId, telegramId, draftId);
                 return draftId;
             });
@@ -212,7 +212,7 @@ public class PhotoInbox {
             throw e;
         }
         long draftId = id;
-        String note = tooLong ? "Подпись длиннее 300 символов. Напишите название короче." : "";
+        String note = tooLong ? "Название длиннее 300 символов. Напишите его короче." : "";
         deliveries.execute(() -> deliver.accept(present(draftId, telegramId, note)));
     }
 
@@ -375,9 +375,11 @@ public class PhotoInbox {
             text.append(draft.awaitingTitle()
                     ? "Напишите название отдельным сообщением или ответьте на исходное фото."
                     : "Напишите название в ответ на исходное фото.");
-            return text.toString();
+        } else {
+            text.append("Название: ").append(draft.title());
         }
-        text.append("Название: ").append(draft.title());
+        if (!draft.comment().isBlank()) text.append("\nЗаметка: ").append(draft.comment());
+        if (draft.title().isBlank()) return text.toString();
         if (draft.titleUpdateId() == null) {
             text.append("\nЧтобы заменить название, ответьте на исходное фото");
             text.append(draft.awaitingTitle() ? " или отправьте текст отдельным сообщением." : ".");
@@ -415,7 +417,7 @@ public class PhotoInbox {
             return changed == null ? Outcome.notice("Черновик уже изменён.") : changed;
         }
         boolean publish = action.publish();
-        long itemId = store.createItem(draft.userId(), draft.title(), "", "", "", null, null, publish ? 1 : 0);
+        long itemId = store.createItem(draft.userId(), draft.title(), draft.comment(), "", "", null, null, publish ? 1 : 0);
         store.update("INSERT INTO photos (item_id, filename) VALUES (?, ?)", itemId, draft.filename());
         if (store.finishPhotoDraft(draftId, itemId) != 1) {
             throw new IllegalStateException("Черновик уже изменён");
@@ -500,6 +502,16 @@ public class PhotoInbox {
     }
 
     private record RecognitionKey(long userId, long draftId) {
+    }
+
+    private record Caption(String title, String comment) {
+        static Caption parse(String raw) {
+            if (raw == null || raw.isBlank()) return new Caption("", "");
+            String text = raw.replace("\r\n", "\n").replace('\r', '\n').strip();
+            int newline = text.indexOf('\n');
+            if (newline < 0) return new Caption(normalizeTitle(text), "");
+            return new Caption(normalizeTitle(text.substring(0, newline)), text.substring(newline + 1).strip());
+        }
     }
 
     private record Action(boolean save, boolean publish, long draftId, Long titleVersion) {

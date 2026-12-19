@@ -165,10 +165,47 @@ class PhotoInboxTest {
         PhotoInbox inbox = inbox(SUGGEST);
         PhotoInbox.Outcome outcome = shown(inbox, 1, "  Да Хун Пао  ").get(0);
         assertTrue(outcome.text().contains("Да Хун Пао"));
+        assertFalse(outcome.text().contains("Заметка:"));
         assertFalse(labels(outcome).contains("Распознать"));
         assertTrue(labels(outcome).contains("Сохранить себе"));
         assertTrue(labels(outcome).contains("Опубликовать"));
         assertEquals(0, items());
+    }
+
+    @Test
+    void extraCaptionLinesBecomeANoteAndSurviveDraftRecovery() {
+        PhotoInbox first = inbox(UNAVAILABLE);
+        String note = "Мягкая, куплю ещё.\n\nВторая заварка получше.";
+        String caption = "  Габа горная  \r\n" + note.replace("\n", "\r\n") + "  ";
+        PhotoInbox.Outcome prompt = shown(first, 1, caption).getFirst();
+        assertTrue(prompt.text().contains("Название: Габа горная\nЗаметка: " + note));
+        assertEquals(0, items());
+
+        PhotoInbox restarted = inbox(UNAVAILABLE);
+        List<PhotoInbox.Outcome> recovered = new ArrayList<>();
+        assertTrue(restarted.recoverLatest(CHAT, TELEGRAM, recovered::add));
+        assertEquals(prompt, recovered.getFirst());
+        restarted.onCallback("private", TELEGRAM, button(recovered.getFirst(), "Сохранить себе"));
+        assertEquals(1, items());
+        var saved = store.itemById(onlyItem());
+        assertEquals("Габа горная", saved.get("title"));
+        assertEquals(note, saved.get("comment"));
+        assertEquals(0, publicity());
+    }
+
+    @Test
+    void correctingAnOverlongCaptionTitleDoesNotDropItsNote() {
+        PhotoInbox inbox = inbox(UNAVAILABLE);
+        String note = "Возьму на пробу";
+        PhotoInbox.Outcome prompt = shown(inbox, 1, "Ж".repeat(301) + "\n" + note).getFirst();
+        assertTrue(prompt.text().contains("Заметка: " + note));
+        assertEquals(List.of("Отменить"), labels(prompt));
+
+        List<PhotoInbox.Outcome> corrected = new ArrayList<>();
+        inbox.acceptTitle(2, CHAT, TELEGRAM, "Короткое название", corrected::add);
+        inbox.onCallback("private", TELEGRAM, button(corrected.getFirst(), "Опубликовать"));
+        assertEquals(note, store.itemById(onlyItem()).get("comment"));
+        assertEquals(1, publicity());
     }
 
     @Test
@@ -526,7 +563,7 @@ class PhotoInboxTest {
         String save = button(named.getFirst(), "Сохранить себе");
         inbox.onCallback("private", TELEGRAM, save);
         String savedFile = store.photoDraftByUpdate(60).filename();
-        PhotoInbox.Outcome cancelled = shown(inbox, 62, "Отменённое название").getFirst();
+        PhotoInbox.Outcome cancelled = shown(inbox, 62, "Отменённое название\nЛичная заметка").getFirst();
         String cancelledFile = store.photoDraftByUpdate(62).filename();
         inbox.onCallback("private", TELEGRAM, button(cancelled, "Отменить"));
 
@@ -538,6 +575,7 @@ class PhotoInboxTest {
         for (long updateId : List.of(60L, 62L)) {
             Store.PhotoDraft tombstone = store.photoDraftByUpdate(updateId);
             assertEquals("", tombstone.title());
+            assertEquals("", tombstone.comment());
             assertEquals("", tombstone.filename());
         }
         assertEquals(JPEG.length, uploads.read(savedFile).length);

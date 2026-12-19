@@ -8,6 +8,7 @@ import java.util.Map;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
 import org.springframework.jdbc.support.KeyHolder;
@@ -21,6 +22,19 @@ import ru.likeit.web.PasswordHasher;
 public class Store {
 
     private static final Logger log = LoggerFactory.getLogger(Store.class);
+    private static final int OWN_ITEM_LIMIT = 500;
+    private static final String OWN_ITEM_SCOPE = " FROM items i WHERE i.user_id = ?";
+    private static final String OWN_ITEM_ORDER = " ORDER BY datetime(i.created_at) DESC, i.id DESC";
+    private static final String OWN_ITEM_TAG_FILTER = """
+             AND EXISTS (SELECT 1 FROM item_tags it JOIN tags t ON t.id = it.tag_id
+                         WHERE it.item_id = i.id AND t.name = ?)""";
+    // У карточки без тегов эта часть поискового текста пуста.
+    private static final String OWN_ITEM_SEARCH_SELECT = """
+            SELECT i.*,
+                   i.title || char(10) || i.comment || char(10) || i.place || char(10) ||
+                   COALESCE((SELECT group_concat(t.name, char(10)) FROM item_tags it
+                             JOIN tags t ON t.id = it.tag_id WHERE it.item_id = i.id), '') AS search_text
+            """;
 
     private final JdbcTemplate jdbc;
 
@@ -33,6 +47,17 @@ public class Store {
         // WAL переживёт несколько процессов чтения и снизит блокировки записи
         jdbc.execute("PRAGMA journal_mode = WAL");
         migrateUsersTable();
+        migratePhotoDraftsTable();
+    }
+
+    private void migratePhotoDraftsTable() {
+        boolean hasComment = jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM pragma_table_info('photo_drafts') WHERE name = 'comment')
+                """, Boolean.class);
+        if (!hasComment) {
+            jdbc.execute("ALTER TABLE photo_drafts ADD COLUMN comment TEXT NOT NULL DEFAULT ''");
+            log.info("Добавлена колонка photo_drafts.comment");
+        }
     }
 
     /** Для баз, созданных до появления Telegram: добавляем колонки, если их нет. */
@@ -112,6 +137,23 @@ public class Store {
 
     public Map<String, Object> itemById(long id) {
         return first(jdbc.queryForList("SELECT * FROM items WHERE id = ?", id));
+    }
+
+    public List<Map<String, Object>> ownItems(long userId, String query, String tag) {
+        CardSearch search = CardSearch.of(query);
+        boolean filterTag = tag != null && !tag.isBlank();
+        List<Object> params = filterTag ? List.of(userId, tag.trim().toLowerCase()) : List.of(userId);
+        String scope = OWN_ITEM_SCOPE + (filterTag ? OWN_ITEM_TAG_FILTER : "") + OWN_ITEM_ORDER;
+        if (search.isEmpty()) {
+            return jdbc.queryForList("SELECT i.*" + scope + " LIMIT " + OWN_ITEM_LIMIT, params.toArray());
+        }
+
+        // Лимит применяем к совпадениям, чтобы поиск находил и карточки за пределами обычной выдачи.
+        try (var rows = jdbc.queryForStream(OWN_ITEM_SEARCH_SELECT + scope, new ColumnMapRowMapper(), params.toArray())) {
+            return rows.filter(item -> search.matches((String) item.get("search_text")))
+                    .limit(OWN_ITEM_LIMIT)
+                    .toList();
+        }
     }
 
     private static Map<String, Object> first(List<Map<String, Object>> rows) {
@@ -447,6 +489,7 @@ public class Store {
             long updateId,
             String filename,
             String title,
+            String comment,
             boolean awaitingTitle,
             Long titleUpdateId,
             String status,
@@ -460,22 +503,22 @@ public class Store {
     }
 
     private static final String SELECT_PHOTO_DRAFT = """
-            SELECT id, user_id, chat_id, telegram_id, update_id, filename, title, awaiting_title,
+            SELECT id, user_id, chat_id, telegram_id, update_id, filename, title, comment, awaiting_title,
                    title_update_id, status, item_id, created_at, expires_at
             FROM photo_drafts
             """;
 
     public long insertPhotoDraft(long userId, long chatId, long telegramId, long updateId, long messageId,
-                                 String filename, String title, long createdAt, long expiresAt) {
+                                 String filename, String title, String comment, long createdAt, long expiresAt) {
         boolean awaitingTitle = title.isEmpty();
         Long titleUpdateId = awaitingTitle ? null : updateId; // Подпись — уже заданное вручную название.
         return insert("""
                 INSERT INTO photo_drafts
-                    (user_id, chat_id, telegram_id, update_id, message_id, filename, title, awaiting_title,
+                    (user_id, chat_id, telegram_id, update_id, message_id, filename, title, comment, awaiting_title,
                      title_update_id, status, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
-                """, userId, chatId, telegramId, updateId, messageId, filename, title, awaitingTitle ? 1 : 0,
-                titleUpdateId, createdAt, expiresAt);
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                """, userId, chatId, telegramId, updateId, messageId, filename, title, comment,
+                awaitingTitle ? 1 : 0, titleUpdateId, createdAt, expiresAt);
     }
 
     public PhotoDraft photoDraft(long id) {
@@ -602,9 +645,9 @@ public class Store {
     /** Оставляет ключи повторов и привязку к карточке, но убирает содержимое закрытого черновика. */
     public void compactClosedPhotoDrafts(long expiredBefore) {
         jdbc.update("""
-                UPDATE photo_drafts SET title = '', filename = ''
+                UPDATE photo_drafts SET title = '', comment = '', filename = ''
                 WHERE status IN ('saved', 'cancelled') AND expires_at <= ?
-                  AND (title <> '' OR filename <> '')
+                  AND (title <> '' OR comment <> '' OR filename <> '')
                 """, expiredBefore);
     }
 
@@ -631,6 +674,7 @@ public class Store {
                 rs.getLong("update_id"),
                 rs.getString("filename"),
                 rs.getString("title"),
+                rs.getString("comment"),
                 rs.getInt("awaiting_title") != 0,
                 rs.getObject("title_update_id") == null ? null : rs.getLong("title_update_id"),
                 rs.getString("status"),
