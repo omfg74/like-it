@@ -6,6 +6,9 @@ import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -111,6 +114,7 @@ public class AdminController {
     }
 
     @DeleteMapping("/api/admin/users/{id}")
+    @Transactional
     public Map<String, Object> delete(HttpServletRequest request, @PathVariable long id) {
         Map<String, Object> target = store.userById(id);
         if (target == null) throw new ApiException(404, "Пользователь не найден");
@@ -118,14 +122,20 @@ public class AdminController {
         long myId = ((Number) me.get("id")).longValue();
         if (myId == id) throw new ApiException(400, "Нельзя удалить себя");
 
-        // Файлы карточек пользователя удаляем вручную, записи уберёт ON DELETE CASCADE
-        List<Long> itemIds = store.queryForList("SELECT id FROM items WHERE user_id = ?", List.of(id)).stream()
-                .map(i -> ((Number) i.get("id")).longValue())
+        List<String> filenames = store.queryForList("""
+                SELECT p.filename FROM photos p JOIN items i ON i.id = p.item_id WHERE i.user_id = ?
+                UNION
+                SELECT filename FROM photo_drafts WHERE user_id = ? AND filename <> ''
+                """, List.of(id, id)).stream()
+                .map(row -> (String) row.get("filename"))
                 .toList();
-        for (long itemId : itemIds) {
-            uploads.deleteFiles(store.itemPhotoFilenames(itemId));
-        }
         store.update("DELETE FROM users WHERE id = ?", id);
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                uploads.deleteFiles(filenames);
+            }
+        });
         return Map.of("ok", true);
     }
 

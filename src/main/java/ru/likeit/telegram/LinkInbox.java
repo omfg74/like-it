@@ -40,14 +40,16 @@ public class LinkInbox {
     private final LinkMetadata pages;
     private final TransactionTemplate transactions;
     private final Clock clock;
+    private final TelegramDuplicateNotice duplicates;
 
     public LinkInbox(Store store, Uploads uploads, LinkMetadata pages,
-                     PlatformTransactionManager transactions, Clock clock) {
+                     PlatformTransactionManager transactions, Clock clock, TelegramDuplicateNotice duplicates) {
         this.store = store;
         this.uploads = uploads;
         this.pages = pages;
         this.transactions = new TransactionTemplate(transactions);
         this.clock = clock;
+        this.duplicates = duplicates;
     }
 
     public record Button(String label, String data) {
@@ -124,7 +126,9 @@ public class LinkInbox {
         boolean haveImage = preview.imageStatus() == LinkPreview.ImageStatus.PRESENT;
         byte[] image = haveImage ? preview.image() : null;
         String ext = haveImage ? preview.imageExtension() : null;
-        return storeDraft(telegramId, userId, url, title, preview.description(), image, ext, pageNote(preview, domain));
+        String note = pageNote(preview, domain);
+        if (!preview.title().isBlank()) note += duplicates.forTitle(userId, title);
+        return storeDraft(telegramId, userId, url, title, preview.description(), image, ext, note);
     }
 
     private static String pageNote(LinkPreview preview, String domain) {

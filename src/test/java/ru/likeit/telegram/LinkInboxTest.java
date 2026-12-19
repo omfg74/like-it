@@ -55,6 +55,7 @@ class LinkInboxTest {
     @Autowired Store store;
     @Autowired Uploads uploads;
     @Autowired PlatformTransactionManager transactions;
+    @Autowired TelegramDuplicateNotice duplicates;
 
     private final MutableClock clock = new MutableClock(Instant.parse("2026-06-01T00:00:00Z"));
     private final AtomicInteger pageLoads = new AtomicInteger();
@@ -71,7 +72,7 @@ class LinkInboxTest {
         inbox = new LinkInbox(store, uploads, url -> {
             pageLoads.incrementAndGet();
             return LinkPreview.page(url, "Чай", "Зелёный", LinkPreview.ImagePart.present(JPEG, ".jpg"));
-        }, transactions, clock);
+        }, transactions, clock, duplicates);
         store.insert("""
                 INSERT INTO users (username, display_name, password_hash, role, is_active, telegram_id)
                 VALUES ('ada', 'Ада', 'x', 'user', 1, ?)
@@ -107,6 +108,7 @@ class LinkInboxTest {
         ExecutorService pool = Executors.newFixedThreadPool(2);
         CountDownLatch go = new CountDownLatch(1);
         LinkInbox.Outcome secondDraft = inbox.acceptText(TELEGRAM, "https://shop.test/other");
+        assertTrue(secondDraft.text().contains("Уже сохраняли?"));
         String data = secondDraft.buttons().get(0).data();
         Future<LinkInbox.Outcome> left = pool.submit(() -> {
             go.await();
@@ -160,7 +162,7 @@ class LinkInboxTest {
     void photoCaptionSkipsThePageAndFailedPreviewKeepsOnlyTheLink() {
         LinkInbox photoInbox = new LinkInbox(store, uploads, url -> {
             throw new AssertionError("страница не должна запрашиваться: " + url);
-        }, transactions, clock);
+        }, transactions, clock, duplicates);
         LinkInbox.Outcome photo = photoInbox.acceptPhoto(TELEGRAM, URL, JPEG);
         assertEquals(0, items());
         assertArrayEquals(JPEG, photo.photo());
@@ -174,7 +176,7 @@ class LinkInboxTest {
         store.update("DELETE FROM photos");
         store.update("DELETE FROM items");
         LinkInbox failedInbox = new LinkInbox(store, uploads, url -> LinkPreview.failed(url, "Сайт не ответил вовремя"),
-                transactions, clock);
+                transactions, clock, duplicates);
         LinkInbox.Outcome failed = failedInbox.acceptText(TELEGRAM, "https://www.ozon.ru/product/1");
         assertEquals(0, items());
         assertNull(failed.photo());

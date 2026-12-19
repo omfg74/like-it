@@ -1,13 +1,19 @@
 package ru.likeit.web;
 
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -15,6 +21,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RequestPart;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -29,11 +36,14 @@ public class ItemController {
     private final Store store;
     private final Uploads uploads;
     private final LinkPreviewService links;
+    private final TransactionTemplate transactions;
 
-    public ItemController(Store store, Uploads uploads, LinkPreviewService links) {
+    public ItemController(Store store, Uploads uploads, LinkPreviewService links,
+                          PlatformTransactionManager transactions) {
         this.store = store;
         this.uploads = uploads;
         this.links = links;
+        this.transactions = new TransactionTemplate(transactions);
     }
 
     // --- Мои карточки ---
@@ -84,7 +94,7 @@ public class ItemController {
     }
 
     @GetMapping("/api/items/{id}")
-    public Map<String, Object> get(HttpServletRequest request, @PathVariable long id) {
+    public Map<String, Object> get(HttpServletRequest request, HttpServletResponse response, @PathVariable long id) {
         Map<String, Object> item = store.itemById(id);
         if (item == null) throw new ApiException(404, "Карточка не найдена");
         Map<String, Object> user = AuthInterceptor.currentUser(request);
@@ -94,9 +104,15 @@ public class ItemController {
             throw new ApiException(403, "Карточка приватная");
         }
         Long viewerId = user == null ? null : ((Number) user.get("id")).longValue();
-        return Map.of(
-                "item", store.itemDto(item, !isOwner, viewerId),
-                "is_owner", isOwner);
+        Map<String, Object> dto = store.itemDto(item, !isOwner, viewerId);
+        List<Map<String, Object>> originals = store.queryForList("""
+                SELECT source.id FROM want_trials trial
+                JOIN items source ON source.id = trial.source_item_id AND source.is_public = 1
+                WHERE trial.item_id = ?
+                """, List.of(id));
+        if (!originals.isEmpty()) dto.put("original_item_id", originals.getFirst().get("id"));
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return Map.of("item", dto, "is_owner", isOwner);
     }
 
     @PutMapping("/api/items/{id}")
@@ -159,6 +175,107 @@ public class ItemController {
             store.update("INSERT OR IGNORE INTO wants (user_id, item_id) VALUES (?, ?)", userId, id);
         }
         return Map.of("wanted", !wanted, "count", store.wantsCount(id));
+    }
+
+    /** Данные для новой формы или id своей карточки, уже созданной этой попыткой. */
+    @GetMapping("/api/items/{id}/tried")
+    public Map<String, Object> triedSeed(HttpServletRequest request, HttpServletResponse response,
+                                        @PathVariable long id, @RequestParam String attempt) {
+        long userId = authenticatedUserId(request);
+        validateAttempt(attempt);
+        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
+        return transactions.execute(status -> {
+            Long savedId = savedTrial(userId, id, attempt);
+            if (savedId != null) return Map.of("item_id", savedId);
+            return Map.of("title", requireWantedSource(userId, id).get("title"));
+        });
+    }
+
+    @PostMapping(value = "/api/items/{id}/tried", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, Object> saveTried(HttpServletRequest request, @PathVariable long id,
+                                       @RequestParam String attempt, @RequestPart("item") Map<String, Object> body,
+                                       @RequestParam(value = "photos", required = false) List<MultipartFile> photos) {
+        long userId = authenticatedUserId(request);
+        validateAttempt(attempt);
+        return transactions.execute(status -> {
+            Long savedId = savedTrial(userId, id, attempt);
+            if (savedId != null) return Map.of("item_id", savedId, "replayed", true);
+            requireWantedSource(userId, id);
+            Payload v = parsePayload(body);
+            List<MultipartFile> files = photos == null ? List.of() : photos;
+            checkPhotoCapacity(0, files.size());
+            long newId = store.createItem(userId, v.title(), v.comment(), v.link(), v.place(),
+                    v.lat(), v.lng(), v.isPublic());
+            attachTags(newId, v.tags());
+            saveTrialPhotos(newId, files);
+            store.update("INSERT INTO want_trials (item_id, user_id, source_item_id, attempt) VALUES (?, ?, ?, ?)",
+                    newId, userId, id, attempt);
+            if (store.update("DELETE FROM wants WHERE user_id = ? AND item_id = ?", userId, id) != 1) {
+                throw new ApiException(409, "Карточки больше нет в вашем want-it");
+            }
+            return Map.of("item_id", newId, "replayed", false);
+        });
+    }
+
+    private Map<String, Object> requireWantedSource(long userId, long sourceId) {
+        List<Map<String, Object>> rows = store.queryForList("""
+                SELECT i.title, i.user_id, i.is_public,
+                       EXISTS (SELECT 1 FROM wants w WHERE w.item_id = i.id AND w.user_id = ?) AS wanted
+                FROM items i WHERE i.id = ?
+                """, List.of(userId, sourceId));
+        if (rows.isEmpty()) throw new ApiException(404, "Карточка не найдена");
+        Map<String, Object> source = rows.getFirst();
+        if (((Number) source.get("user_id")).longValue() == userId) {
+            throw new ApiException(400, "Действие «Попробовал» доступно только для чужих карточек");
+        }
+        if (((Number) source.get("is_public")).intValue() != 1) {
+            throw new ApiException(403, "Карточка приватная");
+        }
+        if (((Number) source.get("wanted")).intValue() != 1) {
+            throw new ApiException(409, "Карточки больше нет в вашем want-it");
+        }
+        return source;
+    }
+
+    private Long savedTrial(long userId, long sourceId, String attempt) {
+        List<Map<String, Object>> rows = store.queryForList("""
+                SELECT item_id, source_item_id FROM want_trials WHERE user_id = ? AND attempt = ?
+                """, List.of(userId, attempt));
+        if (rows.isEmpty()) return null;
+        Map<String, Object> saved = rows.getFirst();
+        if (((Number) saved.get("source_item_id")).longValue() != sourceId) {
+            throw new ApiException(409, "Эта попытка относится к другой карточке");
+        }
+        return ((Number) saved.get("item_id")).longValue();
+    }
+
+    private void saveTrialPhotos(long itemId, List<MultipartFile> files) {
+        if (files.isEmpty()) return;
+        for (MultipartFile file : files) uploads.assertImage(file);
+        List<String> written = new ArrayList<>();
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCompletion(int status) {
+                if (status == STATUS_ROLLED_BACK) uploads.deleteFiles(written);
+            }
+        });
+        for (MultipartFile file : files) {
+            String filename = uploads.save(file);
+            written.add(filename);
+            store.update("INSERT INTO photos (item_id, filename) VALUES (?, ?)", itemId, filename);
+        }
+    }
+
+    private static long authenticatedUserId(HttpServletRequest request) {
+        Map<String, Object> user = AuthInterceptor.currentUser(request);
+        if (user == null) throw new ApiException(401, "Требуется вход");
+        return ((Number) user.get("id")).longValue();
+    }
+
+    private static void validateAttempt(String attempt) {
+        if (!attempt.matches("[0-9a-f]{32}")) {
+            throw new ApiException(400, "Некорректный идентификатор попытки");
+        }
     }
 
     /**

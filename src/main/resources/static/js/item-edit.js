@@ -3,6 +3,8 @@
 /* Создание и редактирование карточки (/item-edit.html) */
 
 const editItemId = qs('id');
+const wantSourceId = qs('from-want');
+let wantAttempt;
 let existingPhotos = [];   // [{id, url}] уже сохранённые фото
 const removedPhotoIds = []; // id фото, помеченных к удалению
 let newFiles = [];          // [{key, file}] ещё не загруженные
@@ -14,6 +16,8 @@ let visibleBlocks = { photo: false, link: false, geo: false }; // необяза
 let previewUrls = [];
 let visionStatus = null;
 let visionStatusError = null;
+let recognizing = false;
+let recognizedPhoto = '';
 let linkTimer = 0;
 let importSeq = 0;
 let importRequest = null;
@@ -103,6 +107,12 @@ function renderPhotos() {
   for (const url of previewUrls) URL.revokeObjectURL(url);
   previewUrls = [];
   syncSelection();
+  if (recognizedPhoto && recognizedPhoto !== selectedKey) {
+    const suggestion = document.getElementById('vision-suggest');
+    suggestion.replaceChildren();
+    suggestion.hidden = true;
+    recognizedPhoto = '';
+  }
   const cells = [
     ...existingPhotos.filter((p) => !removedPhotoIds.includes(p.id)).map(photoCellHtml),
     ...newFiles.map(newFileCellHtml),
@@ -297,8 +307,8 @@ function renderVisionControl() {
   const notice = document.getElementById('vision-notice');
   if (!btn || !reason || !notice) return;
   const state = visionButtonState(visionStatus, visionStatusError, photoKeys(), selectedKey);
-  btn.disabled = state.disabled;
-  reason.textContent = state.reason;
+  btn.disabled = recognizing || state.disabled;
+  reason.textContent = recognizing ? 'Распознаём этикетку…' : state.reason;
   if (visionStatus && visionStatus.available === true && visionStatus.service) {
     notice.textContent = 'Выбранное фото будет отправлено на ' + visionStatus.service
       + '. Распознавание ничего не записывает в карточку.';
@@ -360,7 +370,8 @@ function showSuggestion(data) {
   host.innerHTML = `
     <p><b>Предложение</b></p>
     ${data.title ? `<p>Название: ${escapeHtml(data.title)}</p>${titleButton}` : titleButton}
-    ${tagsButton}`;
+    ${tagsButton}
+    ${data.title ? '<div class="vision-duplicates" aria-live="polite"></div>' : ''}`;
   document.getElementById('apply-title')?.addEventListener('click', () => {
     document.getElementById('f-title').value = data.title;
   });
@@ -371,6 +382,32 @@ function showSuggestion(data) {
       ? 'Добавлены не все теги: в карточке не больше 10'
       : 'Теги добавлены';
   });
+  if (data.title) void showDuplicateSuggestions(data.title, host.querySelector('.vision-duplicates'));
+}
+
+async function showDuplicateSuggestions(title, host) {
+  const body = { title };
+  if (persistedId) body.exclude_id = Number(persistedId);
+  try {
+    const { suggestions } = await api('/api/items/duplicate-suggestions', { method: 'POST', body });
+    if (!host.isConnected || !suggestions.length) return;
+    const heading = document.createElement('p');
+    heading.textContent = 'Уже сохраняли? Похожие карточки:';
+    const list = document.createElement('ul');
+    for (const { id, title } of suggestions) {
+      const entry = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = `/item.html?id=${encodeURIComponent(id)}`;
+      link.textContent = title;
+      link.target = '_blank';
+      link.rel = 'noopener';
+      entry.append(link);
+      list.append(entry);
+    }
+    host.append(heading, list);
+  } catch (e) {
+    if (host.isConnected) host.textContent = `Не удалось проверить похожие карточки: ${e.message}`;
+  }
 }
 
 async function recognize() {
@@ -380,28 +417,33 @@ async function recognize() {
   clearFormError(err);
   const state = visionButtonState(visionStatus, visionStatusError, photoKeys(), selectedKey);
   if (state.disabled) return;
-  btn.disabled = true;
-  document.getElementById('vision-reason').textContent = 'Распознаём этикетку…';
+  const key = selectedKey;
+  recognizing = true;
+  renderVisionControl();
   try {
     let data;
-    if (selectedKey.startsWith('n:')) {
-      const entry = newFiles.find((file) => 'n:' + file.key === selectedKey);
+    if (key.startsWith('n:')) {
+      const entry = newFiles.find((file) => 'n:' + file.key === key);
       if (!entry) throw new Error('Выберите фото для распознавания');
       const fd = new FormData();
       fd.append('photo', entry.file, entry.file.name || 'label.jpg');
       data = await api('/api/items/recognize', { method: 'POST', body: fd });
-    } else if (selectedKey.startsWith('e:') && editItemId) {
-      data = await api(`/api/items/${editItemId}/photos/${selectedKey.slice(2)}/recognize`, { method: 'POST' });
+    } else if (key.startsWith('e:') && editItemId) {
+      data = await api(`/api/items/${editItemId}/photos/${key.slice(2)}/recognize`, { method: 'POST' });
     } else {
       throw new Error('Выберите фото для распознавания');
     }
-    showSuggestion(data);
+    if (key === selectedKey) {
+      recognizedPhoto = key;
+      showSuggestion(data);
+    }
   } catch (e) {
-    showFormError(err, e.message);
+    if (key === selectedKey) showFormError(err, e.message);
     await loadVisionStatus();
-    return;
+  } finally {
+    recognizing = false;
+    renderVisionControl();
   }
-  renderVisionControl();
 }
 
 async function deleteRemovedPhotos(id) {
@@ -414,6 +456,8 @@ function renderForm(item) {
   document.getElementById('page').innerHTML = `
     <div class="form-card">
       <h2 style="margin-top:0">${editItemId ? 'Редактировать' : 'Новая карточка'}</h2>
+      ${wantSourceId ? `<p class="hint">Попробовал · <a href="item.html?id=${encodeURIComponent(wantSourceId)}">Открыть оригинал</a>.
+        Карточка останется в want-it, пока вы не сохраните свою.</p>` : ''}
       <label class="field"><span>Название *</span>
         <input type="text" id="f-title" placeholder="Чай, который зацепил">
       </label>
@@ -487,7 +531,7 @@ function renderForm(item) {
     </div>`;
 
   if (item) fillForm(item);
-  if (qs('recognize') === '1') visibleBlocks.photo = true;
+  if (wantSourceId || qs('recognize') === '1') visibleBlocks.photo = true;
   syncBlocks();
   renderPhotos();
   renderTags();
@@ -701,10 +745,68 @@ function errBox() {
   return document.getElementById('error');
 }
 
+function triedApiPath() {
+  return `/api/items/${encodeURIComponent(wantSourceId)}/tried`;
+}
+
+function openSavedTrial(id) {
+  if (!Number.isSafeInteger(id) || id < 1) throw new Error('Сервер не вернул номер сохранённой карточки');
+  window.location.replace(`item.html?id=${id}`);
+}
+
+async function loadTriedSeed() {
+  if (editItemId !== null || !/^[1-9][0-9]*$/.test(wantSourceId)) {
+    throw new Error('Некорректная ссылка на оригинал');
+  }
+  const url = new URL(window.location.href);
+  wantAttempt = url.searchParams.get('attempt');
+  if (wantAttempt === null) {
+    // getRandomValues доступен и при локальном доступе по HTTP.
+    wantAttempt = Array.from(crypto.getRandomValues(new Uint8Array(16)),
+      (byte) => byte.toString(16).padStart(2, '0')).join('');
+    url.searchParams.set('attempt', wantAttempt);
+    history.replaceState(null, '', url);
+  }
+  return api(`${triedApiPath()}?attempt=${encodeURIComponent(wantAttempt)}`, { cache: 'no-store' });
+}
+
+async function saveTried() {
+  const item = collectForm();
+  const fd = new FormData();
+  fd.append('attempt', wantAttempt);
+  fd.append('item', new Blob([JSON.stringify(item)], { type: 'application/json' }));
+  for (const entry of newFiles) fd.append('photos', entry.file);
+  if (LinkImport.shouldAttach({
+    importedLink: importedPreview?.link,
+    formLink: item.link,
+    keptSavedPhotos: keptSavedPhotos(),
+    userPhotos: newFiles.length,
+  })) {
+    fd.append('photos', importedPreview.file);
+  }
+  const data = await api(triedApiPath(), { method: 'POST', body: fd });
+  if (data.replayed === true) {
+    alert('Эта карточка уже сохранена предыдущей попыткой. Открываем сохранённую версию; при необходимости её можно отредактировать.');
+  }
+  openSavedTrial(data.item_id);
+}
+
 async function save() {
   const err = errBox();
   clearFormError(err);
   const btn = document.getElementById('save');
+  if (btn.disabled) return;
+  if (wantSourceId) {
+    btn.disabled = true;
+    try {
+      await saveTried();
+    } catch (e) {
+      showFormError(err, e.message);
+      err.scrollIntoView({ block: 'nearest' });
+      btn.disabled = false;
+    }
+    return;
+  }
   const plan = LinkImport.savePlan({ persistedId });
   if (plan.blocked) return;
   btn.disabled = true;
@@ -742,14 +844,16 @@ async function save() {
 /* ---------- Инициализация ---------- */
 (async () => {
   const me = await requireAuth();
+  if (!me) return;
   renderHeader(me, 'item');
 
   const err = errBox();
-  // Куда вести «назад»: из редактирования — к просмотру, из создания — в книжку
-  document.getElementById('back').href = editItemId ? `/item.html?id=${editItemId}` : '/app.html';
+  document.getElementById('back').href = wantSourceId !== null
+    ? 'want.html'
+    : editItemId ? `/item.html?id=${editItemId}` : '/app.html';
 
   try {
-    if (editItemId) {
+    if (editItemId && wantSourceId === null) {
       const data = await api(`/api/items/${editItemId}`);
       if (!data.is_owner) {
         // Чужую карточку смотрим, а не редактируем
@@ -763,11 +867,18 @@ async function save() {
       existingPhotos = data.item.photos;
       renderForm(data.item);
     } else {
+      let item = null;
+      if (wantSourceId !== null) {
+        const seed = await loadTriedSeed();
+        if (Object.hasOwn(seed, 'item_id')) return openSavedTrial(seed.item_id);
+        if (typeof seed.title !== 'string') throw new Error('Сервер не вернул название оригинала');
+        item = { title: seed.title };
+      }
       try {
         const tagsData = await api('/api/my-tags');
         myTagNames = tagsData.tags.map((t) => t.name);
       } catch { /* подсказки необязательны */ }
-      renderForm(null);
+      renderForm(item);
     }
   } catch (e) {
     showFormError(err, e.message);

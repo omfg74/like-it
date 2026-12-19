@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex">
+  <title>Подборки — like·it</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header class="header" id="header"></header>
+  <main class="container collections-page">
+    <div class="page-title"><h1 id="page-title">Подборки</h1></div>
+    <div class="error-box" id="collection-error" role="alert"></div>
+    <p id="collection-loading" role="status">Загрузка…</p>
+
+    <section id="collection-list-view" aria-label="Мои подборки" hidden>
+      <a class="btn" href="/collections.html?new">Создать подборку</a>
+      <p>Выберите свои публичные карточки, задайте порядок и поделитесь ссылкой.</p>
+      <ul class="collection-list" id="collection-list" role="list"></ul>
+      <p class="empty" id="collection-empty" hidden>У вас пока нет подборок.</p>
+    </section>
+
+    <form class="form-card" id="collection-form" hidden>
+      <fieldset class="collection-fields" id="collection-fields">
+        <label class="field">
+          Название
+          <input type="text" id="collection-title" required maxlength="120">
+        </label>
+
+        <h2>Карточки в подборке</h2>
+        <p>Меняйте порядок кнопками «Выше» и «Ниже». Скрытые карточки гости не видят.
+          Если снова сделать карточку публичной, она вернётся в подборку.</p>
+        <p id="collection-no-entries">Карточек пока нет.</p>
+        <ol class="collection-entries" id="collection-entries"></ol>
+
+        <div class="collection-picker">
+          <label class="field" for="collection-search">Найти свою публичную карточку</label>
+          <div class="form-actions">
+            <input type="search" id="collection-search" maxlength="120">
+            <button type="button" class="btn secondary" id="collection-search-button">Найти</button>
+          </div>
+          <label class="field" for="collection-choice">Результаты поиска</label>
+          <select id="collection-choice"></select>
+          <div class="form-actions">
+            <button type="button" class="btn secondary" id="collection-add">Добавить карточку</button>
+            <div id="collection-more-wrap" hidden>
+              <button type="button" class="btn secondary" id="collection-more">Показать ещё</button>
+            </div>
+          </div>
+          <div class="error-box" id="collection-picker-error" role="alert"></div>
+          <p id="collection-picker-status" role="status"></p>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn">Сохранить</button>
+          <a href="/collections.html">К списку подборок</a>
+        </div>
+        <div class="error-box" id="collection-form-error" role="alert" tabindex="-1"></div>
+
+        <section class="collection-sharing" id="collection-sharing" aria-labelledby="share-heading" hidden>
+          <h2 id="share-heading">Доступ по ссылке</h2>
+          <p>Просмотреть сохранённую подборку может любой, у кого есть ссылка. Вход не нужен.</p>
+          <label class="field" for="collection-link">Ссылка на подборку</label>
+          <input type="url" id="collection-link" readonly>
+          <div class="form-actions">
+            <button type="button" class="btn secondary" id="collection-copy">Скопировать</button>
+            <a class="btn secondary" id="collection-preview" target="_blank" rel="noopener">Предпросмотр</a>
+            <button type="button" class="btn secondary" id="collection-rotate">Заменить ссылку</button>
+          </div>
+          <div class="form-actions">
+            <button type="button" class="btn danger" id="collection-delete">Удалить подборку</button>
+          </div>
+        </section>
+      </fieldset>
+      <p id="collection-status" role="status"></p>
+    </form>
+  </main>
+  <script src="/js/common.js" defer></script>
+  <script src="/js/collections.js" defer></script>
+</body>
+</html>

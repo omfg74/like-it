@@ -581,6 +581,20 @@ dialog h2 { margin: 0 0 14px; font-size: 18px; }
 .bell-item-actions { display: flex; gap: 6px; flex-shrink: 0; }
 .bell-empty { color: var(--muted); padding: 8px 0; }
 
+/* ---------- Подборки ---------- */
+.collection-list, .collection-public-grid { list-style: none; padding: 0; }
+.collection-row, .collection-entry { margin-bottom: 12px; }
+.collection-fields { min-inline-size: 0; border: 0; padding: 0; margin: 0; }
+.collection-entry > strong, .collection-row > strong, .collection-caption { overflow-wrap: anywhere; }
+.collection-entry .field { margin-top: 8px; }
+.collection-picker { padding: 12px; border: 1px solid var(--line); border-radius: var(--radius); }
+.collection-picker select, #collection-link { max-width: 100%; }
+.collections-page .form-actions { flex-wrap: wrap; }
+.collection-caption { margin: 0; padding: 0 12px 12px; }
+#shared-title, .collection-public-grid .tile-title { overflow-wrap: anywhere; }
+.vision-duplicates:not(:empty) { margin-top: 10px; }
+.vision-duplicates ul { margin: 4px 0 0; }
+
 /* ---------- Мобильная версия ---------- */
 @media (max-width: 760px) {
   .feed-layout { grid-template-columns: 1fr; }

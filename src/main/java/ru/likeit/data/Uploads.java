@@ -8,6 +8,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.multipart.MultipartFile;
@@ -20,6 +22,7 @@ public class Uploads {
 
     public static final int MAX_IMAGE_BYTES = 10 * 1024 * 1024;
 
+    private static final Logger log = LoggerFactory.getLogger(Uploads.class);
     private static final Set<String> ALLOWED_EXT = Set.of(".jpg", ".jpeg", ".png", ".gif", ".webp");
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -67,12 +70,17 @@ public class Uploads {
         String ext = imageExtension(data);
         if (ext == null) throw new ApiException(400, "Файл не похож на изображение");
         String filename = System.currentTimeMillis() + "-" + randomHex(6) + ext;
+        Path staging = null;
         try {
-            Files.write(dir.resolve(filename), data);
+            staging = Files.createTempFile(dir, ".upload-", ".tmp");
+            Files.write(staging, data);
+            Files.move(staging, dir.resolve(filename));
+            return filename;
         } catch (IOException e) {
+            if (staging != null) deleteFile(staging.getFileName().toString());
+            log.warn("Ошибка записи фотографии", e);
             throw new ApiException(500, "Не удалось сохранить файл");
         }
-        return filename;
     }
 
     /** Расширение по сигнатуре файла. null — это не jpeg, png, gif и не webp. */
@@ -116,12 +124,13 @@ public class Uploads {
         try {
             Files.deleteIfExists(dir.resolve(filename));
         } catch (IOException e) {
-            // незакрытый файл в каталоге не ломает основной сценарий
+            log.warn("Не удалось удалить файл фото {}", filename, e);
         }
     }
 
     private static boolean isSafeName(String filename) {
-        return filename != null && filename.matches("[A-Za-z0-9._\\-]+");
+        return filename != null && !filename.equals(".") && !filename.equals("..")
+                && filename.matches("[A-Za-z0-9._\\-]+");
     }
 
     static boolean isAllowedImage(String ext, byte[] data) {

@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 
 import ru.likeit.data.Store;
 import ru.likeit.telegram.TelegramBot;
+import ru.likeit.telegram.TelegramLinks;
 
 @RestController
 @RequestMapping("/api/auth")
@@ -34,12 +35,15 @@ public class AuthController {
     private final JwtService jwtService;
     private final PasswordHasher hasher;
     private final TelegramBot telegramBot;
+    private final TelegramLinks telegramLinks;
 
-    public AuthController(Store store, JwtService jwtService, PasswordHasher hasher, TelegramBot telegramBot) {
+    public AuthController(Store store, JwtService jwtService, PasswordHasher hasher, TelegramBot telegramBot,
+                          TelegramLinks telegramLinks) {
         this.store = store;
         this.jwtService = jwtService;
         this.hasher = hasher;
         this.telegramBot = telegramBot;
+        this.telegramLinks = telegramLinks;
     }
 
     @PostMapping("/login")
@@ -75,9 +79,7 @@ public class AuthController {
      */
     @PostMapping("/register")
     public Map<String, Object> register(@RequestBody Map<String, Object> body) {
-        if (!telegramBot.isConfigured() || telegramBot.botUsername() == null) {
-            throw new ApiException(503, "Регистрация недоступна: бот Telegram не настроен на сервере");
-        }
+        String botUsername = requireTelegramBotUsername();
         String username = str(body.get("username")).trim().toLowerCase();
         String password = str(body.get("password"));
         String displayName = str(body.get("display_name")).trim();
@@ -97,7 +99,7 @@ public class AuthController {
         String code = newConfirmCode(userId);
         return Map.of(
                 "confirm_code", code,
-                "bot_username", telegramBot.botUsername());
+                "bot_username", botUsername);
     }
 
     /**
@@ -106,6 +108,7 @@ public class AuthController {
      */
     @PostMapping("/bind-code")
     public Map<String, Object> bindCode(@RequestBody Map<String, Object> body) {
+        String botUsername = requireTelegramBotUsername();
         String username = str(body.get("username")).trim().toLowerCase();
         String password = str(body.get("password"));
         Map<String, Object> user = store.userByUsername(username);
@@ -117,7 +120,7 @@ public class AuthController {
         }
         return Map.of(
                 "confirm_code", newConfirmCode(((Number) user.get("id")).longValue()),
-                "bot_username", telegramBot.botUsername());
+                "bot_username", botUsername);
     }
 
     /** Статус подтверждения аккаунта для страницы регистрации (требует логин и пароль). */
@@ -148,6 +151,24 @@ public class AuthController {
     public Map<String, Object> me(HttpServletRequest request) {
         Map<String, Object> user = AuthInterceptor.currentUser(request);
         return Map.of("user", store.userDto(user));
+    }
+
+    /** Одноразовая ссылка t.me/бот?start=… для уже вошедшего аккаунта. Роль не меняется. */
+    @PostMapping("/telegram-link")
+    public Map<String, Object> telegramLink(HttpServletRequest request) {
+        String botUsername = requireTelegramBotUsername();
+        Map<String, Object> user = AuthInterceptor.currentUser(request);
+        long userId = ((Number) user.get("id")).longValue();
+        String token = telegramLinks.issue(userId);
+        return Map.of(
+                "url", "https://t.me/" + botUsername + "?start=" + token,
+                "expires_minutes", TelegramLinks.TTL.toMinutes());
+    }
+
+    private String requireTelegramBotUsername() {
+        String username = telegramBot.botUsername();
+        if (username == null) throw new ApiException(503, "Бот Telegram недоступен");
+        return username;
     }
 
     /** Генерирует код подтверждения и сохраняет его за пользователем на сутки. */

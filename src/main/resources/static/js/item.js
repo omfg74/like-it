@@ -73,6 +73,10 @@ function renderView(item, isOwner) {
   }
   const link = safeHttpUrl(item.link);
   if (link) rows.push(`<div class="row"><span class="k">Ссылка</span><a href="${escapeHtml(link)}" target="_blank" rel="noopener">${escapeHtml(link)}</a></div>`);
+  const originalId = item.original_item_id;
+  if (Number.isSafeInteger(originalId) && originalId > 0) {
+    rows.push(`<div class="row"><span class="k">Оригинал</span><a href="item.html?id=${originalId}">Открыть исходную карточку</a></div>`);
+  }
   if (item.place) rows.push(`<div class="row"><span class="k">Место</span>${escapeHtml(item.place)}</div>`);
   if (item.lat != null && item.lng != null) {
     rows.push(`<div class="row"><span class="k">На карте</span><a href="${mapLink(item.lat, item.lng)}" target="_blank" rel="noopener">📍 открыть в Яндекс.Картах</a></div>`);

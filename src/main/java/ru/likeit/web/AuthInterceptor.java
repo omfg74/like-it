@@ -20,7 +20,7 @@ import ru.likeit.data.Store;
 /**
  * Разбирает JWT из cookie и кладёт текущего пользователя в атрибут запроса.
  * Публичные эндпоинты входа/регистрации допускают анонимов, публичные GET
- * (карточки и профили по ссылке) — тоже. Остальные /api/** требуют входа,
+ * (карточки, профили и подборки по ссылке) — тоже. Остальные /api/** требуют входа,
  * /api/admin/** — роли admin.
  */
 @Component
@@ -44,28 +44,15 @@ public class AuthInterceptor implements HandlerInterceptor {
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler)
             throws IOException {
-        Map<String, Object> user = null;
-        Cookie[] cookies = request.getCookies();
-        if (cookies != null) {
-            for (Cookie cookie : cookies) {
-                if (!"token".equals(cookie.getName())) continue;
-                JwtService.Session session = jwtService.parseSession(cookie.getValue());
-                if (session == null) continue;
-                Map<String, Object> candidate = store.userById(session.userId());
-                if (candidate == null || ((Number) candidate.get("is_active")).intValue() != 1) continue;
-                int dbVersion = ((Number) candidate.get("token_version")).intValue();
-                if (tokenStillValid(session.tokenVersion(), dbVersion)) {
-                    user = candidate;
-                }
-            }
-        }
+        Map<String, Object> user = authenticate(request);
         request.setAttribute(USER_ATTR, user);
 
         String path = request.getRequestURI();
         if (PUBLIC_PATHS.contains(path)) return true;
-        // Публичные карточки и профили открываются по ссылке даже без входа
+        // Публичное чтение по ссылке открывается даже без входа
         if ("GET".equalsIgnoreCase(request.getMethod())
-                && (path.matches("/api/items/\\d+") || path.matches("/api/users/[^/]+"))) {
+                && (path.matches("/api/items/\\d+") || path.matches("/api/users/[^/]+")
+                    || CollectionController.isPublicPath(path))) {
             return true;
         }
         if (user == null) return deny(response, 401, "Требуется вход");
@@ -73,6 +60,22 @@ public class AuthInterceptor implements HandlerInterceptor {
             return deny(response, 403, "Доступно только администратору");
         }
         return true;
+    }
+
+    /** Активный пользователь по cookie или null. Тот же разбор, что у /api. */
+    public Map<String, Object> authenticate(HttpServletRequest request) {
+        Cookie[] cookies = request.getCookies();
+        if (cookies == null) return null;
+        for (Cookie cookie : cookies) {
+            if (!"token".equals(cookie.getName())) continue;
+            JwtService.Session session = jwtService.parseSession(cookie.getValue());
+            if (session == null) continue;
+            Map<String, Object> candidate = store.userById(session.userId());
+            if (candidate == null || ((Number) candidate.get("is_active")).intValue() != 1) continue;
+            int dbVersion = ((Number) candidate.get("token_version")).intValue();
+            if (tokenStillValid(session.tokenVersion(), dbVersion)) return candidate;
+        }
+        return null;
     }
 
     private boolean deny(HttpServletResponse response, int status, String message) throws IOException {

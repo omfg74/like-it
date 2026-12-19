@@ -2,10 +2,16 @@ package ru.likeit.web;
 
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+
+import com.fasterxml.jackson.databind.JsonNode;
 
 import jakarta.servlet.http.HttpServletRequest;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.CacheControl;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -15,6 +21,7 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import ru.likeit.data.ItemDuplicateService;
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
 import ru.likeit.vision.ImageKind;
@@ -28,11 +35,18 @@ public class VisionController {
     private final VisionService vision;
     private final Store store;
     private final Uploads uploads;
+    private final ItemDuplicateService duplicates;
 
     public VisionController(VisionService vision, Store store, Uploads uploads) {
+        this(vision, store, uploads, new ItemDuplicateService(store));
+    }
+
+    @Autowired
+    public VisionController(VisionService vision, Store store, Uploads uploads, ItemDuplicateService duplicates) {
         this.vision = vision;
         this.store = store;
         this.uploads = uploads;
+        this.duplicates = duplicates;
     }
 
     @GetMapping("/api/admin/vision")
@@ -58,6 +72,31 @@ public class VisionController {
     @GetMapping("/api/vision/status")
     public Map<String, Object> status() {
         return vision.status(false);
+    }
+
+    /** Отдельная подсказка: её доступность не влияет на распознавание или сохранение. */
+    @PostMapping("/api/items/duplicate-suggestions")
+    public ResponseEntity<Map<String, List<ItemDuplicateService.Suggestion>>> duplicateSuggestions(
+            HttpServletRequest request, @RequestBody JsonNode body) {
+        Map<String, Object> user = AuthInterceptor.currentUser(request);
+        if (user == null) throw new ApiException(401, "Требуется вход");
+
+        JsonNode title = body.path("title");
+        if (!body.isObject() || !title.isMissingNode() && !title.isNull() && !title.isTextual()) {
+            throw new ApiException(400, "Название должно быть строкой");
+        }
+        JsonNode exclusion = body.path("exclude_id");
+        Long excludeId = null;
+        if (!exclusion.isMissingNode() && !exclusion.isNull()) {
+            if (!exclusion.isIntegralNumber() || !exclusion.canConvertToLong() || exclusion.longValue() <= 0) {
+                throw new ApiException(400, "Некорректный id исключаемой карточки");
+            }
+            excludeId = exclusion.longValue();
+        }
+
+        long userId = ((Number) user.get("id")).longValue();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("suggestions", duplicates.suggest(userId, title.textValue(), excludeId)));
     }
 
     @PostMapping("/api/items/recognize")

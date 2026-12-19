@@ -2,29 +2,40 @@ package ru.likeit.telegram;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Flow;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.TransactionException;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import ru.likeit.data.Store;
 import ru.likeit.data.Uploads;
-import ru.likeit.link.HttpUrls;
 import ru.likeit.web.ApiException;
 
 /**
@@ -39,10 +50,15 @@ public class TelegramBot {
 
     private static final Logger log = LoggerFactory.getLogger(TelegramBot.class);
 
-    private static final String API = "https://api.telegram.org/bot";
+    private static final URI API_ORIGIN = URI.create("https://api.telegram.org");
+    private static final Duration API_TIMEOUT = Duration.ofSeconds(35);
+    private static final Duration PHOTO_TIMEOUT = Duration.ofSeconds(20);
+    private static final int MAX_FILE_INFO_BYTES = 64 * 1024;
 
     private final Store store;
     private final LinkInbox links;
+    private final PhotoInbox photos;
+    private final TelegramLinks accountLinks;
     private final ObjectMapper mapper;
 
     /** Диалог привязки по chatId: логин и код подтверждения, вводятся в любом порядке. */
@@ -55,29 +71,47 @@ public class TelegramBot {
             java.util.regex.Pattern.compile("^([A-Z2-9]{3})-?([A-Z2-9]{3})$");
 
     private final String botToken;
+    private final URI apiOrigin;
+    private final Duration photoTimeout;
     private final HttpClient http = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(10))
             .build();
 
-    private volatile String botUsername;
+    private record RunningBot(String username, Thread thread) {}
 
+    private volatile RunningBot running;
+
+    @Autowired
     public TelegramBot(Store store,
                        LinkInbox links,
+                       PhotoInbox photos,
+                       TelegramLinks accountLinks,
                        ObjectMapper mapper,
                        @Value("${app.telegram.bot-token:}") String botToken) {
+        this(store, links, photos, accountLinks, mapper, botToken, API_ORIGIN, PHOTO_TIMEOUT);
+    }
+
+    /** Подмена адреса и дедлайна для тестов без обращения к Telegram. */
+    TelegramBot(Store store, LinkInbox links, PhotoInbox photos, TelegramLinks accountLinks,
+                ObjectMapper mapper, String botToken, URI apiOrigin, Duration photoTimeout) {
         this.store = store;
         this.links = links;
+        this.photos = photos;
+        this.accountLinks = accountLinks;
         this.mapper = mapper;
         this.botToken = botToken == null ? "" : botToken.trim();
+        this.apiOrigin = apiOrigin;
+        this.photoTimeout = photoTimeout;
     }
 
     public boolean isConfigured() {
         return !botToken.isEmpty();
     }
 
-    /** @username бота (из getMe) — для ссылок t.me/&lt;username&gt; со страницы регистрации. */
+    /** Имя из getMe только у запущенного бота — для ссылок t.me/&lt;username&gt;. */
     public String botUsername() {
-        return botUsername;
+        RunningBot bot = running;
+        return bot != null && bot.thread().isAlive() ? bot.username() : null;
     }
 
     @PostConstruct
@@ -87,22 +121,30 @@ public class TelegramBot {
             return;
         }
         Map<String, Object> me = castMap(call("getMe", Map.of()));
-        if (me == null) {
+        if (me == null || !(me.get("username") instanceof String username) || username.isBlank()) {
             log.error("Не удалось подключиться к Telegram (getMe) — бот не запущен");
             return;
         }
-        botUsername = (String) me.get("username");
-        log.info("Telegram-бот запущен: @{}", botUsername);
 
         Thread thread = new Thread(this::pollLoop, "telegram-bot");
         thread.setDaemon(true);
         thread.start();
+        running = new RunningBot(username, thread);
+        log.info("Telegram-бот запущен: @{}", username);
+    }
+
+    @PreDestroy
+    void stop() {
+        RunningBot bot = running;
+        running = null;
+        if (bot != null) bot.thread().interrupt();
+        http.shutdownNow();
     }
 
     /** Цикл long polling: getUpdates с ожиданием 25 секунд. */
     private void pollLoop() {
         long offset = 0;
-        while (true) {
+        while (!Thread.currentThread().isInterrupted()) {
             try {
                 Object result = call("getUpdates",
                         Map.of("offset", offset, "timeout", 25,
@@ -110,6 +152,7 @@ public class TelegramBot {
                 if (result != null) {
                     List<Map<String, Object>> updates = castList(result);
                     for (Map<String, Object> update : updates) {
+                        if (Thread.currentThread().isInterrupted()) return;
                         offset = Math.max(offset, ((Number) update.get("update_id")).longValue() + 1);
                         handleUpdate(update);
                     }
@@ -143,28 +186,155 @@ public class TelegramBot {
     private void handleMessage(Map<String, Object> update) {
         Map<String, Object> message = (Map<String, Object>) update.get("message");
         if (message == null) return;
-        String text = String.valueOf(message.getOrDefault("text", "")).trim();
+        String rawText = message.get("text") instanceof String value ? value : "";
+        String text = rawText.trim();
         Map<String, Object> chat = (Map<String, Object>) message.get("chat");
         Map<String, Object> from = (Map<String, Object>) message.get("from");
-        if (chat == null || from == null) return;
+        if (chat == null || !"private".equals(chat.get("type")) || from == null) return;
 
         long chatId = ((Number) chat.get("id")).longValue();
         long telegramId = ((Number) from.get("id")).longValue();
-        String caption = message.get("caption") instanceof String value ? value.trim() : "";
+        String caption = message.get("caption") instanceof String value ? value : "";
         boolean hasPhoto = message.get("photo") instanceof List<?> photos && !photos.isEmpty();
+        boolean album = message.get("media_group_id") != null;
         boolean bound = store.activeUserByTelegram(telegramId) != null;
-        TelegramRoutes.Kind kind = TelegramRoutes.classify(
-                String.valueOf(chat.getOrDefault("type", "")), text, caption, hasPhoto,
-                dialogs.containsKey(chatId), bound);
+        boolean explicitReply = message.containsKey("reply_to_message") || message.containsKey("external_reply")
+                || message.containsKey("reply_to_story");
+        boolean acceptsTitle = bound && !hasPhoto && !text.isEmpty()
+                && (explicitReply || photos.awaitingTitle(chatId, telegramId));
+        List<String> urls = hasPhoto
+                ? TelegramRoutes.linkTargets(caption, message.get("caption_entities"))
+                : TelegramRoutes.linkTargets(rawText, message.get("entities"));
+        TelegramRoutes.Kind kind = TelegramRoutes.classifyWithLinks(
+                String.valueOf(chat.getOrDefault("type", "")), text, urls, hasPhoto, album,
+                dialogs.containsKey(chatId), bound, acceptsTitle);
+        long updateId = ((Number) update.get("update_id")).longValue();
         switch (kind) {
-            case START -> beginRegistration(chatId);
-            case CANCEL -> cancelRegistration(chatId);
+            case START -> beginStart(chatId, telegramId, text, from);
+            case CANCEL -> cancelCurrent(updateId, chatId, telegramId);
+            case DRAFT -> recoverPhotoDraft(chatId, telegramId, bound);
             case REGISTRATION_TEXT -> continueRegistration(chatId, telegramId, text, from);
-            case UNBOUND_LINK -> send(chatId, "Сначала подтвердите регистрацию: отправьте /start.");
+            case UNBOUND_LINK, UNBOUND_PHOTO -> send(chatId, unboundText());
             case SEVERAL_LINKS -> send(chatId, "Отправьте одну ссылку отдельным сообщением.");
-            case TEXT_LINK -> acceptPageLink(chatId, telegramId, text);
-            case PHOTO_LINK -> acceptPhotoLink(chatId, telegramId, caption, message.get("photo"));
-            case OTHER -> send(chatId, "Отправьте /start, чтобы подтвердить регистрацию.");
+            case TEXT_LINK -> acceptPageLink(chatId, telegramId, urls.getFirst());
+            case PHOTO_LINK -> acceptPhotoLink(chatId, telegramId, urls.getFirst(), message.get("photo"));
+            case PHOTO -> acceptPlainPhoto(updateId, chatId, telegramId, messageId(message), caption.trim(),
+                    message.get("photo"));
+            case TITLE_REPLY -> acceptPhotoTitle(updateId, chatId, telegramId, text, explicitReply, message);
+            case ALBUM -> send(chatId, "Альбом пока не сохраняю. Отправьте одно фото.");
+            case OTHER -> {
+                if (!bound || !photos.replayTitle(updateId, chatId, telegramId, outcome -> sendKeyboard(chatId, outcome))) {
+                    send(chatId, bound ? "Отправьте одно фото. Подпись станет названием. Последний черновик — /draft."
+                            : "Отправьте /start, чтобы подтвердить регистрацию.");
+                }
+            }
+        }
+    }
+
+    private void beginStart(long chatId, long telegramId, String text, Map<String, Object> from) {
+        String payload = startPayload(text);
+        if (!payload.isEmpty()) {
+            dialogs.remove(chatId);
+            String username = from.get("username") instanceof String value ? value : "";
+            send(chatId, accountLinks.consume(payload, telegramId, username));
+            return;
+        }
+        if (store.activeUserByTelegram(telegramId) != null) {
+            send(chatId, "Аккаунт уже привязан. Отправьте одно фото — подпись станет названием. "
+                    + "Чтобы снова открыть последний фото-черновик, отправьте /draft.");
+            return;
+        }
+        beginRegistration(chatId);
+    }
+
+    private static String startPayload(String text) {
+        String[] parts = text.split("\\s+", 2);
+        return parts.length == 2 ? parts[1] : "";
+    }
+
+    private void cancelCurrent(long updateId, long chatId, long telegramId) {
+        dialogs.remove(chatId);
+        PhotoInbox.Outcome cancelled = photos.cancelLatest(updateId, chatId, telegramId);
+        if (cancelled != null) {
+            sendKeyboard(chatId, cancelled);
+            return;
+        }
+        send(chatId, "Отменил. Когда будете готовы — отправьте /start заново.");
+    }
+
+    private void recoverPhotoDraft(long chatId, long telegramId, boolean bound) {
+        if (!bound) {
+            send(chatId, unboundText());
+            return;
+        }
+        if (!photos.recoverLatest(chatId, telegramId, outcome -> sendKeyboard(chatId, outcome))) {
+            send(chatId, "Нет фото-черновика. Отправьте одно фото.");
+        }
+    }
+
+    private static String unboundText() {
+        return "Этот Telegram не привязан. Для новой регистрации отправьте /start и код с сайта. "
+                + "Если аккаунт уже есть — на сайте нажмите «Привязать Telegram».";
+    }
+
+    private void acceptPhotoTitle(long updateId, long chatId, long telegramId, String text, boolean explicitReply,
+                                  Map<String, Object> message) {
+        if (!explicitReply) {
+            photos.acceptTitle(updateId, chatId, telegramId, text, outcome -> sendKeyboard(chatId, outcome));
+            return;
+        }
+        Long originalId = repliedPhotoId(message.get("reply_to_message"), chatId, telegramId);
+        if (originalId == null) {
+            send(chatId, "Ответьте названием на своё исходное фото, а не на сообщение бота.");
+            return;
+        }
+        photos.acceptTitleReply(updateId, chatId, telegramId, originalId, text, outcome -> sendKeyboard(chatId, outcome));
+    }
+
+    private static Long repliedPhotoId(Object value, long chatId, long telegramId) {
+        Map<String, Object> original = castMap(value);
+        if (original == null || !(original.get("photo") instanceof List<?> originalPhotos) || originalPhotos.isEmpty()) {
+            return null;
+        }
+        Map<String, Object> chat = castMap(original.get("chat"));
+        Map<String, Object> from = castMap(original.get("from"));
+        if (chat == null || !(chat.get("id") instanceof Number originalChat) || originalChat.longValue() != chatId
+                || from == null || !(from.get("id") instanceof Number sender) || sender.longValue() != telegramId) {
+            return null;
+        }
+        return messageId(original);
+    }
+
+    private static Long messageId(Map<String, Object> message) {
+        Object value = message.get("message_id");
+        if (!(value instanceof Integer || value instanceof Long)) return null;
+        long id = ((Number) value).longValue();
+        return id > 0 ? id : null;
+    }
+
+    private void acceptPlainPhoto(long updateId, long chatId, long telegramId, Long messageId, String caption,
+                                  Object rawPhotos) {
+        try {
+            if (photos.replayPhoto(updateId, chatId, telegramId, outcome -> sendKeyboard(chatId, outcome))) return;
+            if (messageId == null) {
+                send(chatId, "Не удалось определить исходное сообщение. Отправьте фото ещё раз.");
+                return;
+            }
+            String fileId = largestPhotoId(rawPhotos);
+            if (fileId == null) {
+                send(chatId, "Не удалось прочитать фото.");
+                return;
+            }
+            byte[] photo = downloadPhoto(fileId);
+            if (photo == null) {
+                send(chatId, "Не удалось получить фото из Telegram.");
+                return;
+            }
+            photos.accept(updateId, chatId, telegramId, messageId, caption, photo,
+                    outcome -> sendKeyboard(chatId, outcome));
+        } catch (DataAccessException | TransactionException e) {
+            log.warn("Ошибка записи фото-черновика для апдейта {}", updateId, e);
+            send(chatId, "Не удалось сохранить черновик. Отправьте фото ещё раз.");
         }
     }
 
@@ -172,11 +342,6 @@ public class TelegramBot {
         dialogs.put(chatId, new Pending(null, null));
         send(chatId, "Привет! Это бот подтверждения регистрации like-it.\n"
                 + "Отправьте логин и код подтверждения с сайта — двумя сообщениями, в любом порядке.");
-    }
-
-    private void cancelRegistration(long chatId) {
-        dialogs.remove(chatId);
-        send(chatId, "Отменил. Когда будете готовы — отправьте /start заново.");
     }
 
     private void continueRegistration(long chatId, long telegramId, String text, Map<String, Object> from) {
@@ -289,25 +454,15 @@ public class TelegramBot {
         }
     }
 
-    private void acceptPageLink(long chatId, long telegramId, String text) {
-        List<String> urls = HttpUrls.extractUrls(text);
-        if (urls.size() != 1) {
-            send(chatId, "Отправьте одну ссылку отдельным сообщением.");
-            return;
-        }
+    private void acceptPageLink(long chatId, long telegramId, String url) {
         try {
-            publishDraft(chatId, links.acceptText(telegramId, urls.get(0)));
+            publishDraft(chatId, links.acceptText(telegramId, url));
         } catch (ApiException e) {
             send(chatId, e.getMessage());
         }
     }
 
-    private void acceptPhotoLink(long chatId, long telegramId, String caption, Object photos) {
-        List<String> urls = HttpUrls.extractUrls(caption);
-        if (urls.size() != 1) {
-            send(chatId, "Отправьте одну ссылку отдельным сообщением.");
-            return;
-        }
+    private void acceptPhotoLink(long chatId, long telegramId, String url, Object photos) {
         String fileId = largestPhotoId(photos);
         if (fileId == null) {
             send(chatId, "Не удалось прочитать фото.");
@@ -319,10 +474,72 @@ public class TelegramBot {
             return;
         }
         try {
-            publishDraft(chatId, links.acceptPhoto(telegramId, urls.get(0), photo));
+            publishDraft(chatId, links.acceptPhoto(telegramId, url, photo));
         } catch (ApiException e) {
             send(chatId, e.getMessage());
         }
+    }
+
+    private void handlePhotoCallback(long chatId, long telegramId, String chatType, String data,
+                                     String callbackId, Map<String, Object> message) {
+        if (data.startsWith("f:v:")) {
+            long draftId;
+            try {
+                draftId = Long.parseLong(data.substring(4));
+            } catch (NumberFormatException e) {
+                if (!callbackId.isBlank()) answerCallback(callbackId, "Кнопка устарела.");
+                return;
+            }
+            if (!callbackId.isBlank()) answerCallback(callbackId, "Распознаю…");
+            photos.recognizeLater(draftId, telegramId, outcome -> sendKeyboard(chatId, outcome));
+            return;
+        }
+        PhotoInbox.Outcome outcome;
+        try {
+            outcome = photos.onCallback(chatType, telegramId, data);
+        } catch (DataAccessException | TransactionException e) {
+            log.warn("Не удалось обработать кнопку фото-черновика", e);
+            if (!callbackId.isBlank()) answerCallback(callbackId, "Не удалось выполнить действие. Нажмите ещё раз.");
+            return;
+        }
+        sendKeyboard(chatId, outcome);
+        if (!callbackId.isBlank()) answerCallback(callbackId, outcome.toast());
+        clearMarkup(chatId, message, outcome.clearMarkup());
+    }
+
+    private void clearMarkup(long chatId, Map<String, Object> message, boolean clear) {
+        if (!clear || !(message.get("message_id") instanceof Number messageId)) return;
+        call("editMessageReplyMarkup", Map.of(
+                "chat_id", chatId,
+                "message_id", messageId.intValue(),
+                "reply_markup", Map.of("inline_keyboard", List.of())));
+    }
+
+    private void sendKeyboard(long chatId, PhotoInbox.Outcome outcome) {
+        if (!isConfigured() || outcome == null) return;
+        Map<String, Object> params = new LinkedHashMap<>();
+        params.put("chat_id", chatId);
+        params.put("text", outcome.text());
+        params.put("reply_markup", photoMarkup(outcome.keyboard()));
+        if (call("sendMessage", params) == null && !outcome.keyboard().isEmpty()) {
+            log.warn("Не удалось отправить кнопки фото-черновика; их можно открыть командой /draft");
+        }
+    }
+
+    private Map<String, Object> photoMarkup(List<List<PhotoInbox.Button>> keyboard) {
+        if (keyboard == null || keyboard.isEmpty()) return Map.of("inline_keyboard", List.of());
+        List<List<Map<String, String>>> rows = new ArrayList<>();
+        for (List<PhotoInbox.Button> row : keyboard) {
+            rows.add(row.stream()
+                    .map(button -> Map.of("text", button.label(), "callback_data", button.data()))
+                    .toList());
+        }
+        return Map.of("inline_keyboard", rows);
+    }
+
+    /** Для тестов: тот же разбор апдейта, что у long polling, без сети. */
+    void acceptUpdate(Map<String, Object> update) {
+        handleUpdate(update);
     }
 
     private void publishDraft(long chatId, LinkInbox.Outcome outcome) {
@@ -339,12 +556,16 @@ public class TelegramBot {
         Map<String, Object> message = castMap(callback.get("message"));
         if (from == null || message == null) return;
         Map<String, Object> chat = castMap(message.get("chat"));
-        if (chat == null) return;
+        if (chat == null || !"private".equals(chat.get("type"))) return;
         long chatId = ((Number) chat.get("id")).longValue();
         long telegramId = ((Number) from.get("id")).longValue();
         String chatType = String.valueOf(chat.getOrDefault("type", ""));
         String data = String.valueOf(callback.getOrDefault("data", ""));
         String callbackId = callback.get("id") instanceof String id ? id : "";
+        if (data.startsWith("f:")) {
+            handlePhotoCallback(chatId, telegramId, chatType, data, callbackId, message);
+            return;
+        }
         LinkInbox.Outcome outcome = links.onCallback(chatType, telegramId, data);
         links.deliverAfterCommit(outcome, reply -> {
             if (!sendOutcome(chatId, reply)) throw new IllegalStateException("Telegram не принял ответ");
@@ -375,6 +596,7 @@ public class TelegramBot {
     }
 
     private boolean sendPhoto(long chatId, LinkInbox.Outcome outcome) {
+        long deadline = deadlineAfter(API_TIMEOUT);
         String boundary = "LikeIt" + Long.toHexString(System.nanoTime());
         try {
             ByteArrayOutputStream body = new ByteArrayOutputStream();
@@ -385,26 +607,30 @@ public class TelegramBot {
             writeFile(body, boundary, filename, outcome.photo());
             body.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(API + botToken + "/sendPhoto"))
-                    .timeout(Duration.ofSeconds(35))
+                    .uri(apiUri("sendPhoto"))
                     .header("Content-Type", "multipart/form-data; boundary=" + boundary)
                     .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray()))
                     .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<byte[]> response = sendBefore(request, HttpResponse.BodyHandlers.ofByteArray(), deadline);
             if (response.statusCode() != 200) {
                 log.warn("Telegram API sendPhoto: HTTP {}", response.statusCode());
                 return false;
             }
             Map<?, ?> parsed = mapper.readValue(response.body(), Map.class);
             return Boolean.TRUE.equals(parsed.get("ok"));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (Exception e) {
             log.warn("Telegram API sendPhoto не отправлен");
             return false;
         }
     }
 
-    private byte[] downloadPhoto(String fileId) {
-        Map<String, Object> file = castMap(call("getFile", Map.of("file_id", fileId)));
+    byte[] downloadPhoto(String fileId) {
+        long deadline = deadlineAfter(photoTimeout);
+        Map<String, Object> file = castMap(call("getFile", Map.of("file_id", fileId),
+                info -> new BoundedBody(MAX_FILE_INFO_BYTES), deadline));
         if (file == null) return null;
         String path = file.get("file_path") instanceof String value ? value : "";
         if (path.isBlank() || path.contains("..") || path.contains("://") || path.startsWith("/") || path.contains("\\")) {
@@ -413,20 +639,86 @@ public class TelegramBot {
         }
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create("https://api.telegram.org/file/bot" + botToken + "/" + path))
-                    .timeout(Duration.ofSeconds(20))
+                    .uri(apiOrigin.resolve("/file/bot" + botToken + "/" + path))
                     .GET()
                     .build();
-            HttpResponse<InputStream> response = http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-            try (InputStream body = response.body()) {
-                if (response.statusCode() != 200) return null;
-                byte[] data = body.readNBytes(Uploads.MAX_IMAGE_BYTES + 1);
-                if (data.length > Uploads.MAX_IMAGE_BYTES) return null;
-                return data;
-            }
+            HttpResponse<byte[]> response = sendBefore(request,
+                    info -> new BoundedBody(Uploads.MAX_IMAGE_BYTES), deadline);
+            return response.statusCode() == 200 ? response.body() : null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Exception e) {
             log.warn("Не удалось скачать фото Telegram");
             return null;
+        }
+    }
+
+    private static long deadlineAfter(Duration timeout) {
+        return System.nanoTime() + timeout.toNanos();
+    }
+
+    private HttpResponse<byte[]> sendBefore(HttpRequest request, HttpResponse.BodyHandler<byte[]> body,
+                                            long deadline) throws IOException, InterruptedException {
+        if (deadline - System.nanoTime() <= 0) throw new HttpTimeoutException("Истекло время запроса Telegram");
+        // Future завершается по окончании BodySubscriber, а не при получении заголовков.
+        CompletableFuture<HttpResponse<byte[]>> exchange = http.sendAsync(request, body);
+        try {
+            HttpResponse<byte[]> response = exchange.get(deadline - System.nanoTime(), TimeUnit.NANOSECONDS);
+            if (deadline - System.nanoTime() <= 0) throw new TimeoutException();
+            return response;
+        } catch (TimeoutException e) {
+            exchange.cancel(true);
+            throw new HttpTimeoutException("Истекло время запроса Telegram");
+        } catch (InterruptedException e) {
+            exchange.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            throw new IOException("Запрос Telegram завершился ошибкой", e.getCause());
+        }
+    }
+
+    private static final class BoundedBody implements HttpResponse.BodySubscriber<byte[]> {
+        private final HttpResponse.BodySubscriber<byte[]> body = HttpResponse.BodySubscribers.ofByteArray();
+        private int remaining;
+        private Flow.Subscription subscription;
+
+        BoundedBody(int limit) {
+            remaining = limit;
+        }
+
+        @Override
+        public CompletionStage<byte[]> getBody() {
+            return body.getBody();
+        }
+
+        @Override
+        public void onSubscribe(Flow.Subscription subscription) {
+            this.subscription = subscription;
+            body.onSubscribe(subscription);
+        }
+
+        @Override
+        public void onNext(List<ByteBuffer> buffers) {
+            for (ByteBuffer buffer : buffers) {
+                if (buffer.remaining() > remaining) {
+                    subscription.cancel();
+                    body.onError(new IOException("Превышен размер ответа Telegram"));
+                    return;
+                }
+                remaining -= buffer.remaining();
+            }
+            body.onNext(buffers);
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            body.onError(error);
+        }
+
+        @Override
+        public void onComplete() {
+            body.onComplete();
         }
     }
 
@@ -483,16 +775,25 @@ public class TelegramBot {
 
     /** Вызов метода Bot API, возвращает поле result (любого типа) или null при ошибке. */
     private Object call(String method, Map<String, Object> params) {
+        return call(method, params, HttpResponse.BodyHandlers.ofByteArray(), deadlineAfter(API_TIMEOUT));
+    }
+
+    private URI apiUri(String method) {
+        return apiOrigin.resolve("/bot" + botToken + "/" + method);
+    }
+
+    private Object call(String method, Map<String, Object> params, HttpResponse.BodyHandler<byte[]> body,
+                        long deadline) {
+        if (!isConfigured()) return null;
         try {
             HttpRequest request = HttpRequest.newBuilder()
-                    .uri(URI.create(API + botToken + "/" + method))
-                    .timeout(Duration.ofSeconds(35))
+                    .uri(apiUri(method))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(params)))
                     .build();
-            HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            HttpResponse<byte[]> response = sendBefore(request, body, deadline);
             if (response.statusCode() != 200) {
-                log.warn("Telegram API {}: HTTP {}: {}", method, response.statusCode(), response.body());
+                log.warn("Telegram API {}: HTTP {}", method, response.statusCode());
                 return null;
             }
             Map<String, Object> parsed = mapper.readValue(response.body(), Map.class);
@@ -501,8 +802,11 @@ public class TelegramBot {
                 return null;
             }
             return parsed.get("result");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
         } catch (Exception e) {
-            log.warn("Telegram API {}: {}", method, e.getMessage());
+            log.warn("Telegram API {}: {}", method, e.getClass().getSimpleName());
             return null;
         }
     }

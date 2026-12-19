@@ -60,7 +60,27 @@ public class Store {
             jdbc.execute("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 0");
             log.info("Добавлена колонка users.token_version");
         }
+        ensureUniqueTelegram();
         ensureVisionSettings();
+    }
+
+    /** Индекс после колонки: старая база ещё не знает telegram_id, когда выполняется schema.sql. */
+    private void ensureUniqueTelegram() {
+        Long duplicates = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM (
+                    SELECT telegram_id FROM users
+                    WHERE telegram_id IS NOT NULL
+                    GROUP BY telegram_id
+                    HAVING COUNT(*) > 1
+                )
+                """, Long.class);
+        if (duplicates != null && duplicates > 0) {
+            throw new IllegalStateException("Несколько аккаунтов привязаны к одному Telegram");
+        }
+        jdbc.execute("""
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_users_telegram_id
+                ON users(telegram_id) WHERE telegram_id IS NOT NULL
+                """);
     }
 
     /** Одна строка настроек. CREATE TABLE в schema.sql покрывает и уже существующие базы. */
@@ -194,6 +214,7 @@ public class Store {
         out.put("display_name", u.get("display_name"));
         out.put("role", u.get("role"));
         out.put("telegram_username", u.get("telegram_username"));
+        out.put("telegram_linked", u.get("telegram_id") != null);
         return out;
     }
 
@@ -374,5 +395,247 @@ public class Store {
         jdbc.update(
                 "DELETE FROM link_drafts WHERE status IN ('saved', 'cancelled') AND created_at < ?",
                 createdBeforeMillis);
+    }
+
+    // --- Привязка действующего аккаунта и фото-черновики бота ---
+
+    public void deleteUnusedLinkTokens(long userId) {
+        jdbc.update("DELETE FROM telegram_link_tokens WHERE user_id = ? AND used_at IS NULL", userId);
+    }
+
+    public void insertLinkToken(String token, long userId, long expiresAt) {
+        jdbc.update(
+                "INSERT INTO telegram_link_tokens (token, user_id, expires_at) VALUES (?, ?, ?)",
+                token, userId, expiresAt);
+    }
+
+    public LinkToken linkToken(String token) {
+        List<LinkToken> rows = jdbc.query(
+                "SELECT token, user_id, expires_at, used_at FROM telegram_link_tokens WHERE token = ?",
+                (rs, row) -> new LinkToken(
+                        rs.getString("token"),
+                        rs.getLong("user_id"),
+                        rs.getLong("expires_at"),
+                        rs.getObject("used_at") == null ? null : rs.getLong("used_at")),
+                token);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    public int markLinkTokenUsed(String token, long usedAt, long now) {
+        return jdbc.update("""
+                UPDATE telegram_link_tokens SET used_at = ?
+                WHERE token = ? AND used_at IS NULL AND expires_at > ?
+                """, usedAt, token, now);
+    }
+
+    /** Не меняет роль и активность. Привязывает только действующий аккаунт. */
+    public int linkTelegram(long userId, long telegramId, String telegramUsername) {
+        return jdbc.update("""
+                UPDATE users SET telegram_id = ?, telegram_username = ?
+                WHERE id = ? AND telegram_id IS NULL AND is_active = 1
+                """, telegramId, telegramUsername == null ? "" : telegramUsername, userId);
+    }
+
+    public record LinkToken(String token, long userId, long expiresAt, Long usedAt) {
+    }
+
+    public record PhotoDraft(
+            long id,
+            long userId,
+            long chatId,
+            long telegramId,
+            long updateId,
+            String filename,
+            String title,
+            boolean awaitingTitle,
+            Long titleUpdateId,
+            String status,
+            Long itemId,
+            long createdAt,
+            long expiresAt) {
+        /** Без ручного названия версия OCR совпадает с версией исходного фото. */
+        public long titleVersion() {
+            return titleUpdateId == null ? updateId : titleUpdateId;
+        }
+    }
+
+    private static final String SELECT_PHOTO_DRAFT = """
+            SELECT id, user_id, chat_id, telegram_id, update_id, filename, title, awaiting_title,
+                   title_update_id, status, item_id, created_at, expires_at
+            FROM photo_drafts
+            """;
+
+    public long insertPhotoDraft(long userId, long chatId, long telegramId, long updateId, long messageId,
+                                 String filename, String title, long createdAt, long expiresAt) {
+        boolean awaitingTitle = title.isEmpty();
+        Long titleUpdateId = awaitingTitle ? null : updateId; // Подпись — уже заданное вручную название.
+        return insert("""
+                INSERT INTO photo_drafts
+                    (user_id, chat_id, telegram_id, update_id, message_id, filename, title, awaiting_title,
+                     title_update_id, status, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?, ?)
+                """, userId, chatId, telegramId, updateId, messageId, filename, title, awaitingTitle ? 1 : 0,
+                titleUpdateId, createdAt, expiresAt);
+    }
+
+    public PhotoDraft photoDraft(long id) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + " WHERE id = ?", id);
+    }
+
+    public PhotoDraft photoDraftByUpdate(long updateId) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + " WHERE update_id = ?", updateId);
+    }
+
+    public PhotoDraft photoDraftByTitleUpdate(long chatId, long telegramId, long updateId) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + """
+                 WHERE chat_id = ? AND telegram_id = ? AND title_update_id = ? AND title_update_id <> update_id
+                """, chatId, telegramId, updateId);
+    }
+
+    public PhotoDraft openPhotoDraftForReply(long chatId, long telegramId, long messageId, long now) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + """
+                 WHERE chat_id = ? AND telegram_id = ? AND message_id = ? AND status = 'open'
+                   AND expires_at > ? AND user_id = (
+                       SELECT id FROM users WHERE telegram_id = ? AND is_active = 1
+                   )
+                """, chatId, telegramId, messageId, now, telegramId);
+    }
+
+    public PhotoDraft awaitingPhotoDraft(long chatId, long telegramId, long now) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + """
+                 WHERE chat_id = ? AND telegram_id = ? AND status = 'open' AND awaiting_title = 1
+                   AND expires_at > ? AND user_id = (
+                       SELECT id FROM users WHERE telegram_id = ? AND is_active = 1
+                   )
+                 ORDER BY id DESC LIMIT 1
+                """, chatId, telegramId, now, telegramId);
+    }
+
+    public PhotoDraft latestOpenPhotoDraft(long chatId, long telegramId, long now) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + """
+                 WHERE chat_id = ? AND telegram_id = ? AND status = 'open'
+                   AND expires_at > ? AND user_id = (
+                       SELECT id FROM users WHERE telegram_id = ? AND is_active = 1
+                   )
+                 ORDER BY id DESC LIMIT 1
+                """, chatId, telegramId, now, telegramId);
+    }
+
+    public PhotoDraft photoDraftBeforeUpdate(long chatId, long telegramId, long updateId) {
+        return onePhotoDraft(SELECT_PHOTO_DRAFT + """
+                 WHERE chat_id = ? AND telegram_id = ? AND update_id < ?
+                 ORDER BY update_id DESC LIMIT 1
+                """, chatId, telegramId, updateId);
+    }
+
+    public List<PhotoDraft> expiredOpenPhotoDrafts(long now) {
+        return jdbc.query(SELECT_PHOTO_DRAFT + " WHERE status = 'open' AND expires_at <= ?",
+                (rs, row) -> mapPhotoDraft(rs), now);
+    }
+
+    public void clearOtherAwaitingTitles(long chatId, long telegramId, long draftId) {
+        jdbc.update("""
+                UPDATE photo_drafts SET awaiting_title = 0
+                WHERE chat_id = ? AND telegram_id = ? AND status = 'open' AND awaiting_title = 1 AND id <> ?
+                """, chatId, telegramId, draftId);
+    }
+
+    public int setPhotoTitle(long id, String title, long titleUpdateId, long now, boolean explicitReply) {
+        return jdbc.update("""
+                UPDATE photo_drafts
+                SET title = ?, title_update_id = ?, awaiting_title = 0
+                WHERE id = ? AND status = 'open' AND expires_at > ? AND title_update_id IS NULL
+                  AND (awaiting_title = 1 OR ? = 1)
+                """, title, titleUpdateId, id, now, explicitReply ? 1 : 0);
+    }
+
+    public int resumePhotoTitle(long id, long now) {
+        return jdbc.update("""
+                UPDATE photo_drafts SET awaiting_title = 1
+                WHERE id = ? AND status = 'open' AND title = '' AND awaiting_title = 0 AND expires_at > ?
+                """, id, now);
+    }
+
+    /** Ставит распознанное название, только если своего ещё нет. */
+    public int fillRecognizedTitle(long id, String title, long now) {
+        return jdbc.update("""
+                UPDATE photo_drafts SET title = ?
+                WHERE id = ? AND status = 'open' AND title = '' AND expires_at > ?
+                """, title, id, now);
+    }
+
+    public int claimPhotoDraft(long id, long titleVersion, long now) {
+        return jdbc.update("""
+                UPDATE photo_drafts SET status = 'saving'
+                WHERE id = ? AND status = 'open' AND COALESCE(title_update_id, update_id) = ?
+                  AND expires_at > ?
+                """, id, titleVersion, now);
+    }
+
+    public int finishPhotoDraft(long id, long itemId) {
+        return jdbc.update("""
+                UPDATE photo_drafts SET status = 'saved', item_id = ?, awaiting_title = 0
+                WHERE id = ? AND status = 'saving'
+                """, itemId, id);
+    }
+
+    public int markPhotoDraftCancelled(long id) {
+        return jdbc.update(
+                "UPDATE photo_drafts SET status = 'cancelled', awaiting_title = 0 WHERE id = ? AND status = 'open'",
+                id);
+    }
+
+    public boolean isActivePhotoDraftOwner(long userId, long telegramId) {
+        return jdbc.queryForObject("""
+                SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND telegram_id = ? AND is_active = 1)
+                """, Boolean.class, userId, telegramId);
+    }
+
+    public String savedPhotoDraftTitle(long itemId, long userId, long telegramId) {
+        List<String> titles = jdbc.query("""
+                SELECT i.title FROM items i JOIN users u ON u.id = i.user_id
+                WHERE i.id = ? AND u.id = ? AND u.telegram_id = ? AND u.is_active = 1
+                """, (rs, row) -> rs.getString("title"), itemId, userId, telegramId);
+        return titles.isEmpty() ? null : titles.getFirst();
+    }
+
+    /** Оставляет ключи повторов и привязку к карточке, но убирает содержимое закрытого черновика. */
+    public void compactClosedPhotoDrafts(long expiredBefore) {
+        jdbc.update("""
+                UPDATE photo_drafts SET title = '', filename = ''
+                WHERE status IN ('saved', 'cancelled') AND expires_at <= ?
+                  AND (title <> '' OR filename <> '')
+                """, expiredBefore);
+    }
+
+    public Map<String, Object> photoItemByFilename(String filename) {
+        return first(jdbc.queryForList("""
+                SELECT p.filename, i.id AS item_id, i.user_id, i.is_public
+                FROM photos p
+                JOIN items i ON i.id = p.item_id
+                WHERE p.filename = ?
+                """, filename));
+    }
+
+    private PhotoDraft onePhotoDraft(String sql, Object... args) {
+        List<PhotoDraft> rows = jdbc.query(sql, (rs, row) -> mapPhotoDraft(rs), args);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    private static PhotoDraft mapPhotoDraft(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new PhotoDraft(
+                rs.getLong("id"),
+                rs.getLong("user_id"),
+                rs.getLong("chat_id"),
+                rs.getLong("telegram_id"),
+                rs.getLong("update_id"),
+                rs.getString("filename"),
+                rs.getString("title"),
+                rs.getInt("awaiting_title") != 0,
+                rs.getObject("title_update_id") == null ? null : rs.getLong("title_update_id"),
+                rs.getString("status"),
+                rs.getObject("item_id") == null ? null : rs.getLong("item_id"),
+                rs.getLong("created_at"),
+                rs.getLong("expires_at"));
     }
 }

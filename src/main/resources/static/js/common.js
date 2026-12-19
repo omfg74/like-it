@@ -109,6 +109,9 @@ function renderHeader(me, active) {
         <button type="button" class="bell" id="bell-btn" title="Ждут подтверждения">
           🔔<span class="bell-badge" id="bell-badge" hidden></span>
         </button>` : '';
+  const telegramButton = me && me.id && !me.telegram_linked
+    ? `<button type="button" class="btn small secondary" id="tg-link">Привязать Telegram</button>`
+    : '';
   host.innerHTML = `
     <div class="header-inner">
       <a href="/app.html" class="logo">like<span>·</span>it</a>
@@ -116,11 +119,13 @@ function renderHeader(me, active) {
         ${link('/app.html', 'like-it', 'app')}
         ${link('/want.html', 'Want-it', 'want')}
         ${link('/feed.html', 'see-it', 'feed')}
+        ${link('/collections.html', 'Подборки', 'collections')}
         ${me && me.role === 'admin' ? link('/admin.html', 'Админка', 'admin') : ''}
       </nav>
       <div class="header-right">
         ${bell}
         <span class="header-user">${escapeHtml(me.display_name || me.username)}</span>
+        ${telegramButton}
         <button class="btn small secondary" onclick="logout()">Выйти</button>
         <div class="bell-panel" id="bell-panel" hidden>
           <div class="bell-panel-title">Новые регистрации</div>
@@ -130,6 +135,22 @@ function renderHeader(me, active) {
       </div>
     </div>`;
   if (me && me.role === 'admin') initAdminBell();
+  const telegramLink = document.getElementById('tg-link');
+  if (telegramLink) {
+    telegramLink.addEventListener('click', async () => {
+      telegramLink.disabled = true;
+      try {
+        const data = await api('/api/auth/telegram-link', { method: 'POST' });
+        const opened = window.open(data.url, '_blank');
+        if (opened) opened.opener = null;
+        else window.location.href = data.url;
+        telegramLink.disabled = false;
+      } catch (e) {
+        telegramLink.disabled = false;
+        alert(e.message);
+      }
+    });
+  }
 }
 
 /* --- Колокольчик новых регистраций (админ) --- */
